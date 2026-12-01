@@ -3,7 +3,7 @@ import { AREA_MAP, getStatusInfo } from '../data/checklistData';
 import type { Cliente, Oficina, Orcamento, OrcamentoItem, Veiculo } from '../types';
 import {
   buildApprovalLink,
-  calcQuoteTotals,
+  calcApprovedQuoteTotals,
   formatBRL,
   formatDateBR,
   formatKm,
@@ -79,7 +79,8 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.setFontSize(8.5);
   doc.setTextColor(203, 213, 225);
   const oficinaLinhas: string[] = [];
-  if (oficina?.cnpj_cpf) oficinaLinhas.push(`CPF/CNPJ: ${oficina.cnpj_cpf}`);
+  const docFiscal = oficina?.documento || oficina?.cnpj_cpf;
+  if (docFiscal) oficinaLinhas.push(`CPF/CNPJ: ${docFiscal}`);
   if (oficina?.telefone || oficina?.email) {
     oficinaLinhas.push([oficina.telefone, oficina.email].filter(Boolean).join('  |  '));
   }
@@ -157,16 +158,25 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     }
   };
 
-  const activeItems = onlyApproved
-    ? items.filter((i) => i.decisao === 'aprovado')
-    : items;
+  const approvalSummary = calcApprovedQuoteTotals(items, orcamento.desconto);
+  const hasDecisions = approvalSummary.hasDecisions;
+
+  const activeItems = onlyApproved ? approvalSummary.approvedItems : items;
   const defectGroups = groupItemsByDefect(activeItems);
   const pecasVisiveis = onlyApproved
     ? activeItems.filter((p) => p.tipo === 'peca')
-    : activeItems.filter((p) => p.tipo === 'peca' && (Number(p.valor_unitario) || 0) > 0);
+    : activeItems.filter(
+        (p) =>
+          p.tipo === 'peca' &&
+          ((hasDecisions && p.decisao === 'aprovado') || (Number(p.valor_unitario) || 0) > 0)
+      );
   const moVisiveis = onlyApproved
     ? activeItems.filter((m) => m.tipo === 'mao_de_obra')
-    : activeItems.filter((m) => m.tipo === 'mao_de_obra' && (Number(m.valor_unitario) || 0) > 0);
+    : activeItems.filter(
+        (m) =>
+          m.tipo === 'mao_de_obra' &&
+          ((hasDecisions && m.decisao === 'aprovado') || (Number(m.valor_unitario) || 0) > 0)
+      );
 
   // 1) SEÇÃO DEFEITOS (com bolinha colorida de urgência)
   if (defectGroups.length > 0) {
@@ -210,9 +220,17 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
       );
       const approvedCnt = originalGroupItems.filter((i) => i.decisao === 'aprovado').length;
       const partialNote =
-        approvedCnt > 0 && approvedCnt < originalGroupItems.length ? ' (Aprovação parcial)' : '';
+        approvedCnt > 0 && approvedCnt < originalGroupItems.length
+          ? ' (Aprovação parcial)'
+          : !onlyApproved && hasDecisions && approvedCnt === 0
+          ? ' (Não aprovado)'
+          : '';
 
-      doc.setTextColor(30, 41, 59);
+      if (!onlyApproved && hasDecisions && approvedCnt === 0) {
+        doc.setTextColor(148, 163, 184);
+      } else {
+        doc.setTextColor(30, 41, 59);
+      }
       doc.text(
         `${dg.areaName}: ${dg.defeito} ${urgLabel}${partialNote}`,
         margin + 8.5,
@@ -249,8 +267,15 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     sectionRows.forEach((item, index) => {
       const areaName = AREA_MAP[item.area_do_carro]?.nome || 'Geral';
       const decisao = item.decisao || 'pendente';
+      const isExcludedByClient = hasDecisions && decisao !== 'aprovado';
       const decisaoLabel =
-        decisao === 'aprovado' ? 'Aprovado' : decisao === 'recusado' ? 'Recusado' : 'Pendente';
+        decisao === 'aprovado'
+          ? 'Aprovado'
+          : decisao === 'recusado'
+          ? 'Recusado (não somado)'
+          : hasDecisions
+          ? 'Pendente (não somado)'
+          : 'Pendente';
       const descLines = doc.splitTextToSize(item.descricao || '-', 102) as string[];
       const rowHeight = Math.max(10.5, descLines.length * 4.2 + 5.5);
 
@@ -266,7 +291,11 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.8);
-      doc.setTextColor(15, 23, 42);
+      if (isExcludedByClient) {
+        doc.setTextColor(148, 163, 184);
+      } else {
+        doc.setTextColor(15, 23, 42);
+      }
       doc.text(descLines, margin + 3, y + 4.8);
 
       const metaY = y + 4.8 + descLines.length * 4.1;
@@ -288,13 +317,28 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
-      doc.setTextColor(30, 41, 59);
+      if (isExcludedByClient) {
+        doc.setTextColor(148, 163, 184);
+      } else {
+        doc.setTextColor(30, 41, 59);
+      }
       doc.text(String(item.quantidade), margin + 124, y + 5.2, { align: 'right' });
       doc.text(formatBRL(item.valor_unitario), margin + 152, y + 5.2, { align: 'right' });
 
       const lineTotal = (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
+      const formattedLineTotal = formatBRL(lineTotal);
       doc.setFont('helvetica', 'bold');
-      doc.text(formatBRL(lineTotal), pageWidth - margin - 3, y + 5.2, { align: 'right' });
+      doc.text(formattedLineTotal, pageWidth - margin - 3, y + 5.2, { align: 'right' });
+      if (isExcludedByClient) {
+        const valW = doc.getTextWidth(formattedLineTotal);
+        doc.setDrawColor(148, 163, 184);
+        doc.line(
+          pageWidth - margin - 3 - valW,
+          y + 4.2,
+          pageWidth - margin - 3,
+          y + 4.2
+        );
+      }
 
       y += rowHeight;
     });
@@ -320,38 +364,33 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   }
 
   y += 2;
-  ensureSpace(46);
+  ensureSpace(52);
 
-  // Totais
-  const allTotals = calcQuoteTotals(items, orcamento.desconto);
-  const allSubtotal = allTotals.subtotalPecas + allTotals.subtotalMaoDeObra;
-  const activeTotalsRaw = calcQuoteTotals(activeItems, 0);
-  const activeSubtotal = activeTotalsRaw.subtotalPecas + activeTotalsRaw.subtotalMaoDeObra;
-  const proportionalDesc =
-    (Number(orcamento.desconto) || 0) > 0 && allSubtotal > 0
-      ? Math.round(
-          (Number(orcamento.desconto) || 0) * Math.min(1, activeSubtotal / allSubtotal) * 100
-        ) / 100
-      : 0;
+  // Totais (considera apenas itens aprovados quando o cliente já decidiu os itens)
+  const useApprovedTotals = Boolean(onlyApproved || hasDecisions);
+  const totals = useApprovedTotals ? approvalSummary.approvedTotals : approvalSummary.allTotals;
+  const showOriginalReference =
+    !onlyApproved && hasDecisions && approvalSummary.isPartial;
 
-  const totals = onlyApproved
-    ? calcQuoteTotals(activeItems, proportionalDesc)
-    : allTotals;
-
-  const summaryW = 78;
+  const summaryW = 82;
   const summaryX = pageWidth - margin - summaryW;
+  const boxHeight = (totals.desconto > 0 ? 31 : 25) + (showOriginalReference ? 5 : 0);
 
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(summaryX, y, summaryW, totals.desconto > 0 ? 31 : 25, 2, 2, 'FD');
+  doc.roundedRect(summaryX, y, summaryW, boxHeight, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Subtotal Peças:', summaryX + 4, y + 6);
+  doc.text(useApprovedTotals ? 'Peças aprovadas:' : 'Subtotal Peças:', summaryX + 4, y + 6);
   doc.text(formatBRL(totals.subtotalPecas), pageWidth - margin - 4, y + 6, { align: 'right' });
 
-  doc.text('Subtotal Mão de Obra:', summaryX + 4, y + 11.5);
+  doc.text(
+    useApprovedTotals ? 'Mão de obra aprovada:' : 'Subtotal Mão de Obra:',
+    summaryX + 4,
+    y + 11.5
+  );
   doc.text(formatBRL(totals.subtotalMaoDeObra), pageWidth - margin - 4, y + 11.5, {
     align: 'right',
   });
@@ -359,7 +398,11 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   let totalY = y + 19;
   if (totals.desconto > 0) {
     doc.setTextColor(220, 38, 38);
-    doc.text(onlyApproved ? 'Desc. Proporcional:' : 'Desconto:', summaryX + 4, y + 17);
+    doc.text(
+      useApprovedTotals && approvalSummary.isPartial ? 'Desc. Proporcional:' : 'Desconto:',
+      summaryX + 4,
+      y + 17
+    );
     doc.text(`- ${formatBRL(totals.desconto)}`, pageWidth - margin - 4, y + 17, {
       align: 'right',
     });
@@ -370,11 +413,27 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.line(summaryX + 3, totalY - 4.5, pageWidth - margin - 3, totalY - 4.5);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
+  doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(onlyApproved ? 'TOTAL OS:' : 'TOTAL:', summaryX + 4, totalY);
+  doc.text(
+    onlyApproved ? 'TOTAL OS:' : hasDecisions ? 'TOTAL APROVADO:' : 'TOTAL:',
+    summaryX + 4,
+    totalY
+  );
   doc.setTextColor(234, 88, 12);
   doc.text(formatBRL(totals.total), pageWidth - margin - 4, totalY, { align: 'right' });
+
+  if (showOriginalReference) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Orçado inicial: ${formatBRL(approvalSummary.allTotals.total)}`,
+      pageWidth - margin - 4,
+      totalY + 4.8,
+      { align: 'right' }
+    );
+  }
 
   // Observações no lado esquerdo
   if (orcamento.observacoes && orcamento.observacoes.trim()) {

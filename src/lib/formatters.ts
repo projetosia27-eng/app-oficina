@@ -89,6 +89,38 @@ export function calcQuoteTotals(items: OrcamentoItem[], desconto: number) {
   };
 }
 
+export function hasClientItemDecisions(items: OrcamentoItem[]): boolean {
+  return items.some((i) => i.decisao === 'aprovado' || i.decisao === 'recusado');
+}
+
+export function calcApprovedQuoteTotals(items: OrcamentoItem[], desconto: number) {
+  const allTotals = calcQuoteTotals(items, desconto);
+  const allSubtotal = allTotals.subtotalPecas + allTotals.subtotalMaoDeObra;
+
+  const approvedItems = items.filter((i) => i.decisao === 'aprovado');
+  const approvedRaw = calcQuoteTotals(approvedItems, 0);
+  const approvedSubtotal = approvedRaw.subtotalPecas + approvedRaw.subtotalMaoDeObra;
+
+  const quoteDiscount = Math.max(0, Number(desconto) || 0);
+  const proportionalDiscount =
+    quoteDiscount > 0 && allSubtotal > 0
+      ? Math.round(quoteDiscount * Math.min(1, approvedSubtotal / allSubtotal) * 100) / 100
+      : 0;
+
+  const approvedTotals = calcQuoteTotals(approvedItems, proportionalDiscount);
+  const hasDecisions = hasClientItemDecisions(items);
+
+  return {
+    hasDecisions,
+    approvedCount: approvedItems.length,
+    totalCount: items.length,
+    isPartial: hasDecisions && approvedItems.length < items.length,
+    approvedItems,
+    allTotals,
+    approvedTotals,
+  };
+}
+
 /**
  * Separa os dados de um orçamento em 3 listas distintas e legíveis:
  * 1) Defeitos identificados (únicos, com área do carro)
@@ -292,14 +324,16 @@ export function buildClientQuoteWhatsAppUrl(params: {
   items: OrcamentoItem[];
 }): string {
   const phone = sanitizePhoneForWhatsApp(params.cliente?.telefone || '');
-  const totals = calcQuoteTotals(params.items, params.orcamento.desconto);
+  const summary = calcApprovedQuoteTotals(params.items, params.orcamento.desconto);
+  const effectiveItems = summary.hasDecisions ? summary.approvedItems : params.items;
+  const totals = summary.hasDecisions ? summary.approvedTotals : summary.allTotals;
   const oficinaNome = params.oficina?.nome || 'OficinaPro';
   const approvalLink = buildApprovalLink(params.orcamento.token);
   const carro = params.veiculo
     ? `${params.veiculo.marca} ${params.veiculo.modelo} ${params.veiculo.ano} (${formatPlacaDisplay(params.veiculo.placa)})`
     : 'Veículo';
 
-  const { defeitos, pecas, maosDeObra } = splitQuoteSections(params.items);
+  const { defeitos, pecas, maosDeObra } = splitQuoteSections(effectiveItems);
   const pecasComValor = pecas.filter((p) => (Number(p.valor_unitario) || 0) > 0);
   const moComValor = maosDeObra.filter((m) => (Number(m.valor_unitario) || 0) > 0);
 
@@ -315,7 +349,7 @@ export function buildClientQuoteWhatsAppUrl(params: {
 
   if (pecasComValor.length > 0) {
     sections.push(
-      `*Peças:*\n${pecasComValor
+      `*Peças${summary.hasDecisions ? ' aprovadas' : ''}:*\n${pecasComValor
         .map((p) => {
           const lineTotal = (Number(p.quantidade) || 0) * (Number(p.valor_unitario) || 0);
           return `• ${p.quantidade}x ${p.descricao} — ${formatBRL(lineTotal)}`;
@@ -326,7 +360,7 @@ export function buildClientQuoteWhatsAppUrl(params: {
 
   if (moComValor.length > 0) {
     sections.push(
-      `*Mão de obra:*\n${moComValor
+      `*Mão de obra${summary.hasDecisions ? ' aprovada' : ''}:*\n${moComValor
         .map((m) => {
           const lineTotal = (Number(m.quantidade) || 0) * (Number(m.valor_unitario) || 0);
           return `• ${m.descricao} — ${formatBRL(lineTotal)}`;
@@ -336,17 +370,19 @@ export function buildClientQuoteWhatsAppUrl(params: {
   }
 
   const msg =
-    `*ORÇAMENTO — ${oficinaNome}*\n` +
+    `*${summary.hasDecisions ? 'ORÇAMENTO APROVADO' : 'ORÇAMENTO'} — ${oficinaNome}*\n` +
     `Cliente: ${params.cliente?.nome || '-'}\n` +
     `Veículo: ${carro}\n\n` +
     (sections.length > 0 ? `${sections.join('\n\n')}\n\n` : '') +
     `Peças: ${formatBRL(totals.subtotalPecas)}\n` +
     `Mão de obra: ${formatBRL(totals.subtotalMaoDeObra)}\n` +
-    (totals.desconto > 0 ? `Desconto: -${formatBRL(totals.desconto)}\n` : '') +
-    `*Total: ${formatBRL(totals.total)}*\n` +
+    (totals.desconto > 0
+      ? `${summary.isPartial ? 'Desconto proporcional' : 'Desconto'}: -${formatBRL(totals.desconto)}\n`
+      : '') +
+    `*${summary.hasDecisions ? 'Total aprovado' : 'Total'}: ${formatBRL(totals.total)}*\n` +
     `Validade: ${params.orcamento.validade_dias} dias` +
     (params.orcamento.observacoes ? `\nObs.: ${params.orcamento.observacoes}` : '') +
-    (approvalLink
+    (!summary.hasDecisions && approvalLink
       ? `\n\nPara visualizar e aprovar online, acesse:\n${approvalLink}`
       : '');
 
@@ -384,13 +420,15 @@ export function buildClientEmailMailtoUrl(params: {
   items: OrcamentoItem[];
 }): string {
   const email = params.cliente?.email || '';
-  const totals = calcQuoteTotals(params.items, params.orcamento.desconto);
+  const summary = calcApprovedQuoteTotals(params.items, params.orcamento.desconto);
+  const effectiveItems = summary.hasDecisions ? summary.approvedItems : params.items;
+  const totals = summary.hasDecisions ? summary.approvedTotals : summary.allTotals;
   const oficinaNome = params.oficina?.nome || 'OficinaPro';
   const placa = formatPlacaDisplay(params.veiculo?.placa);
   const approvalLink = buildApprovalLink(params.orcamento.token);
-  const subject = `Orçamento ${placa} — ${oficinaNome}`;
+  const subject = `${summary.hasDecisions ? 'Orçamento Aprovado' : 'Orçamento'} ${placa} — ${oficinaNome}`;
 
-  const { defeitos, pecas, maosDeObra } = splitQuoteSections(params.items);
+  const { defeitos, pecas, maosDeObra } = splitQuoteSections(effectiveItems);
   const pecasComValor = pecas.filter((p) => (Number(p.valor_unitario) || 0) > 0);
   const moComValor = maosDeObra.filter((m) => (Number(m.valor_unitario) || 0) > 0);
 
@@ -401,7 +439,7 @@ export function buildClientEmailMailtoUrl(params: {
     detailLines.push('');
   }
   if (pecasComValor.length > 0) {
-    detailLines.push('Peças:');
+    detailLines.push(`Peças${summary.hasDecisions ? ' aprovadas' : ''}:`);
     pecasComValor.forEach((p) =>
       detailLines.push(
         `- ${p.quantidade}x ${p.descricao}: ${formatBRL(
@@ -412,7 +450,7 @@ export function buildClientEmailMailtoUrl(params: {
     detailLines.push('');
   }
   if (moComValor.length > 0) {
-    detailLines.push('Mão de obra:');
+    detailLines.push(`Mão de obra${summary.hasDecisions ? ' aprovada' : ''}:`);
     moComValor.forEach((m) =>
       detailLines.push(
         `- ${m.descricao}: ${formatBRL(
@@ -430,10 +468,12 @@ export function buildClientEmailMailtoUrl(params: {
     `Resumo:\n` +
     `Peças: ${formatBRL(totals.subtotalPecas)}\n` +
     `Mão de obra: ${formatBRL(totals.subtotalMaoDeObra)}\n` +
-    (totals.desconto > 0 ? `Desconto: -${formatBRL(totals.desconto)}\n` : '') +
-    `Total: ${formatBRL(totals.total)}\n` +
+    (totals.desconto > 0
+      ? `${summary.isPartial ? 'Desconto proporcional' : 'Desconto'}: -${formatBRL(totals.desconto)}\n`
+      : '') +
+    `${summary.hasDecisions ? 'Total aprovado' : 'Total'}: ${formatBRL(totals.total)}\n` +
     `Validade do orçamento: ${params.orcamento.validade_dias} dias.\n` +
-    (approvalLink
+    (!summary.hasDecisions && approvalLink
       ? `\nVocê também pode visualizar e aprovar o orçamento online pelo link:\n${approvalLink}\n`
       : '') +
     `\nQualquer dúvida estamos à disposição!\n` +

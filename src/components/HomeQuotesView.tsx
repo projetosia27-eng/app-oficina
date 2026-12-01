@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, ChevronRight, Copy, FileText, Plus, Search, Trash2 } from 'lucide-react';
 import { getStatusInfo, STATUS_OPTIONS } from '../data/checklistData';
-import { calcQuoteTotals, formatBRL, formatDateBR, formatPlacaDisplay } from '../lib/formatters';
+import {
+  calcApprovedQuoteTotals,
+  formatBRL,
+  formatDateBR,
+  formatPlacaDisplay,
+} from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Orcamento, OrcamentoStatus } from '../types';
 import { ConfirmModal } from './ConfirmModal';
@@ -193,7 +198,10 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {filtered.map((orc) => {
             const items = orc.orcamento_itens || [];
-            const totals = calcQuoteTotals(items, orc.desconto);
+            const summary = calcApprovedQuoteTotals(items, orc.desconto);
+            const displayTotal = summary.hasDecisions
+              ? summary.approvedTotals.total
+              : summary.allTotals.total;
             const statusInfo = getStatusInfo(orc.status);
 
             return (
@@ -263,9 +271,20 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                       <span className="font-mono-num">{items.length} itens</span>
                     </div>
 
-                    <span className="font-mono-num text-base font-bold text-white shrink-0">
-                      {formatBRL(totals.total)}
-                    </span>
+                    <div className="text-right shrink-0">
+                      {summary.isPartial && (
+                        <span className="font-mono-num text-[11px] text-slate-500 line-through block leading-none mb-0.5">
+                          {formatBRL(summary.allTotals.total)}
+                        </span>
+                      )}
+                      <span
+                        className={`font-mono-num text-base font-bold ${
+                          summary.hasDecisions ? 'text-emerald-400' : 'text-white'
+                        }`}
+                      >
+                        {formatBRL(displayTotal)}
+                      </span>
+                    </div>
                   </div>
                 </button>
 

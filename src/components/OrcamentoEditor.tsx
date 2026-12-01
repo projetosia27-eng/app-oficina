@@ -23,7 +23,7 @@ import {
   buildClientEmailMailtoUrl,
   buildClientQuoteWhatsAppUrl,
   buildSupplierQuoteWhatsAppUrl,
-  calcQuoteTotals,
+  calcApprovedQuoteTotals,
   calcUrgencySubtotals,
   formatBRL,
   formatDateTimeBR,
@@ -848,7 +848,11 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     }
   };
 
-  const totals = useMemo(() => calcQuoteTotals(items, desconto), [items, desconto]);
+  const approvedSummary = useMemo(
+    () => calcApprovedQuoteTotals(items, desconto),
+    [items, desconto]
+  );
+  const totals = approvedSummary.allTotals;
   const urgencySubs = useMemo(() => calcUrgencySubtotals(items), [items]);
 
   const handleDownloadOrderOfServicePdf = async () => {
@@ -956,9 +960,20 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 ? `${formatPlacaDisplay(selectedVeiculo.placa)} · ${selectedVeiculo.modelo}`
                 : 'Novo Orçamento'}
             </p>
-            <p className="font-mono-num text-xs font-bold text-orange-400">
-              Total: {formatBRL(totals.total)}
-            </p>
+            {approvedSummary.hasDecisions ? (
+              <p className="font-mono-num text-xs font-bold text-emerald-400">
+                Aprovado: {formatBRL(approvedSummary.approvedTotals.total)}
+                {approvedSummary.isPartial && (
+                  <span className="text-slate-500 line-through ml-1.5 font-normal">
+                    {formatBRL(totals.total)}
+                  </span>
+                )}
+              </p>
+            ) : (
+              <p className="font-mono-num text-xs font-bold text-orange-400">
+                Total: {formatBRL(totals.total)}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -1596,14 +1611,41 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           {/* Barra Resumo Rápido (recalcula ao digitar) */}
           <div className="rounded-2xl border border-slate-800 bg-[#141820] p-4 flex items-center justify-between gap-4">
             <div className="text-xs text-slate-400 space-y-0.5 font-mono-num">
-              <p>Peças: {formatBRL(totals.subtotalPecas)}</p>
-              <p>Mão de obra: {formatBRL(totals.subtotalMaoDeObra)}</p>
+              <p>
+                Peças:{' '}
+                {formatBRL(
+                  approvedSummary.hasDecisions
+                    ? approvedSummary.approvedTotals.subtotalPecas
+                    : totals.subtotalPecas
+                )}
+              </p>
+              <p>
+                Mão de obra:{' '}
+                {formatBRL(
+                  approvedSummary.hasDecisions
+                    ? approvedSummary.approvedTotals.subtotalMaoDeObra
+                    : totals.subtotalMaoDeObra
+                )}
+              </p>
             </div>
             <div className="text-right">
-              <p className="text-xs text-slate-400">Total parcial</p>
-              <p className="font-mono-num text-xl font-bold text-orange-400">
-                {formatBRL(totals.total)}
+              <p className="text-xs text-slate-400">
+                {approvedSummary.hasDecisions ? 'Total aprovado' : 'Total parcial'}
               </p>
+              <p
+                className={`font-mono-num text-xl font-bold ${
+                  approvedSummary.hasDecisions ? 'text-emerald-400' : 'text-orange-400'
+                }`}
+              >
+                {formatBRL(
+                  approvedSummary.hasDecisions ? approvedSummary.approvedTotals.total : totals.total
+                )}
+              </p>
+              {approvedSummary.isPartial && (
+                <p className="font-mono-num text-xs text-slate-500 line-through">
+                  Orçado: {formatBRL(totals.total)}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1779,48 +1821,45 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
               </span>
             </div>
 
-            {(() => {
-              const approvedItems = items.filter((i) => i.decisao === 'aprovado');
-              const hasApprovedLines = approvedItems.length > 0;
-              if (!hasApprovedLines && status !== 'aprovado') return null;
-
-              const subtotalAll = totals.subtotalPecas + totals.subtotalMaoDeObra;
-              const subtotalApproved = approvedItems.reduce(
-                (acc, it) =>
-                  acc + (Number(it.quantidade) || 0) * (Number(it.valor_unitario) || 0),
-                0
-              );
-              const approvedPropDiscount =
-                totals.desconto > 0 && subtotalAll > 0
-                  ? Math.round(
-                      totals.desconto * Math.min(1, subtotalApproved / subtotalAll) * 100
-                    ) / 100
-                  : 0;
-              const totalApproved = Math.max(0, subtotalApproved - approvedPropDiscount);
-
-              return (
-                <div className="mt-2 pt-3 border-t border-emerald-500/30 space-y-1.5">
-                  <div className="flex justify-between text-xs text-emerald-300">
-                    <span>
-                      Linhas aprovadas ({approvedItems.length} de {items.length})
-                    </span>
-                    <span className="font-mono-num">{formatBRL(subtotalApproved)}</span>
-                  </div>
-                  {approvedPropDiscount > 0 && (
-                    <div className="flex justify-between text-xs text-red-300">
-                      <span>Desconto proporcional aprovado</span>
-                      <span className="font-mono-num">- {formatBRL(approvedPropDiscount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-sm font-bold text-emerald-300">Total aprovado</span>
-                    <span className="font-mono-num text-xl font-bold text-emerald-400">
-                      {formatBRL(totalApproved)}
-                    </span>
-                  </div>
+            {(approvedSummary.hasDecisions || status === 'aprovado') && (
+              <div className="mt-2 pt-3 border-t border-emerald-500/30 space-y-1.5">
+                <div className="flex justify-between text-xs text-emerald-300">
+                  <span>
+                    Linhas aprovadas ({approvedSummary.approvedCount} de {approvedSummary.totalCount})
+                  </span>
+                  <span className="font-mono-num">
+                    {formatBRL(
+                      approvedSummary.approvedTotals.subtotalPecas +
+                        approvedSummary.approvedTotals.subtotalMaoDeObra
+                    )}
+                  </span>
                 </div>
-              );
-            })()}
+                <div className="flex justify-between text-xs text-slate-400">
+                  <span>
+                    Peças aprovadas: {formatBRL(approvedSummary.approvedTotals.subtotalPecas)}
+                  </span>
+                  <span>
+                    Mão de obra: {formatBRL(approvedSummary.approvedTotals.subtotalMaoDeObra)}
+                  </span>
+                </div>
+                {approvedSummary.approvedTotals.desconto > 0 && (
+                  <div className="flex justify-between text-xs text-red-300">
+                    <span>
+                      {approvedSummary.isPartial ? 'Desconto proporcional aprovado' : 'Desconto'}
+                    </span>
+                    <span className="font-mono-num">
+                      - {formatBRL(approvedSummary.approvedTotals.desconto)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between items-baseline">
+                  <span className="text-sm font-bold text-emerald-300">Total aprovado</span>
+                  <span className="font-mono-num text-xl font-bold text-emerald-400">
+                    {formatBRL(approvedSummary.approvedTotals.total)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {(status === 'aprovado' ||
