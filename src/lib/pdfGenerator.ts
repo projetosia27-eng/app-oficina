@@ -1,7 +1,15 @@
 import { jsPDF } from 'jspdf';
 import { AREA_MAP, getStatusInfo } from '../data/checklistData';
 import type { Cliente, Oficina, Orcamento, OrcamentoItem, Veiculo } from '../types';
-import { calcQuoteTotals, formatBRL, formatDateBR, formatKm, formatPlacaDisplay } from './formatters';
+import {
+  buildApprovalLink,
+  calcQuoteTotals,
+  formatBRL,
+  formatDateBR,
+  formatKm,
+  formatPlacaDisplay,
+  groupItemsByDefect,
+} from './formatters';
 
 async function loadImageAsDataUrl(url: string): Promise<string | null> {
   try {
@@ -25,13 +33,14 @@ export interface GenerateQuotePdfParams {
   veiculo: Veiculo | null;
   orcamento: Orcamento;
   items: OrcamentoItem[];
+  onlyApproved?: boolean;
 }
 
 export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Promise<{
   blob: Blob;
   fileName: string;
 }> {
-  const { oficina, cliente, veiculo, orcamento, items } = params;
+  const { oficina, cliente, veiculo, orcamento, items, onlyApproved } = params;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -56,7 +65,7 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
         doc.addImage(logoData, margin + 1, 8, 22, 22, undefined, 'FAST');
         textStartX = margin + 28;
       } catch {
-        // Segue sem logo se formato incompatível
+        // Segue sem logo
       }
     }
   }
@@ -83,7 +92,9 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.setTextColor(249, 115, 22);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text('ORÇAMENTO', pageWidth - margin, 13, { align: 'right' });
+  doc.text(onlyApproved ? 'ORDEM DE SERVIÇO' : 'ORÇAMENTO', pageWidth - margin, 13, {
+    align: 'right',
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -99,7 +110,7 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   });
   doc.text(`Status: ${statusLabel}`, pageWidth - margin, 32.5, { align: 'right' });
 
-  y = 47;
+  y = 46;
 
   // Dados do Cliente e Veículo (2 colunas)
   const colW = (contentWidth - 4) / 2;
@@ -137,47 +148,89 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   );
   doc.text(`Quilometragem: ${formatKm(veiculo?.km)}`, margin + colW + 7, y + 21);
 
-  y += 30;
+  y += 29;
 
   const ensureSpace = (needed: number) => {
-    if (y + needed > pageHeight - 20) {
+    if (y + needed > pageHeight - 26) {
       doc.addPage();
       y = 16;
     }
   };
 
-  // Cabeçalho da Tabela de Itens
-  const drawTableHeader = () => {
-    doc.setFillColor(30, 34, 43);
-    doc.rect(margin, y, contentWidth, 8, 'F');
+  const activeItems = onlyApproved
+    ? items.filter((i) => i.decisao === 'aprovado')
+    : items;
+  const defectGroups = groupItemsByDefect(activeItems);
+  const pecasVisiveis = activeItems.filter(
+    (p) => p.tipo === 'peca' && (Number(p.valor_unitario) || 0) > 0
+  );
+  const moVisiveis = activeItems.filter(
+    (m) => m.tipo === 'mao_de_obra' && (Number(m.valor_unitario) || 0) > 0
+  );
+
+  // 1) SEÇÃO DEFEITOS
+  if (defectGroups.length > 0) {
+    ensureSpace(14 + defectGroups.length * 5);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    const boxH = 9 + defectGroups.length * 4.8;
+    doc.roundedRect(margin, y, contentWidth, boxH, 2, 2, 'FD');
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
-    doc.setTextColor(248, 250, 252);
-    doc.text('TIPO', margin + 2.5, y + 5.3);
-    doc.text('DESCRIÇÃO / ÁREA', margin + 24, y + 5.3);
-    doc.text('QTD', margin + 124, y + 5.3, { align: 'right' });
-    doc.text('UNITÁRIO', margin + 152, y + 5.3, { align: 'right' });
-    doc.text('TOTAL', pageWidth - margin - 2.5, y + 5.3, { align: 'right' });
-    y += 8;
-  };
+    doc.setTextColor(234, 88, 12);
+    doc.text(
+      onlyApproved ? 'DEFEITOS APROVADOS NA ORDEM DE SERVIÇO' : 'DEFEITOS IDENTIFICADOS NO CHECKLIST',
+      margin + 3.5,
+      y + 5.5
+    );
 
-  drawTableHeader();
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 41, 59);
+    defectGroups.forEach((dg, idx) => {
+      const urgLabel =
+        dg.urgencia === 'vermelho'
+          ? ' [URGENTE]'
+          : dg.urgencia === 'verde'
+          ? ' [PODE ESPERAR]'
+          : ' [EM BREVE]';
+      doc.text(`• ${dg.areaName}: ${dg.defeito}${urgLabel}`, margin + 3.5, y + 10.5 + idx * 4.8);
+    });
+    y += boxH + 5;
+  }
 
-  if (items.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(9);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Nenhum item lançado neste orçamento.', margin + 3, y + 7);
-    y += 12;
-  } else {
-    items.forEach((item, index) => {
-      const areaName = AREA_MAP[item.area_do_carro]?.nome || item.area_do_carro || 'Geral';
-      const subtext = item.defeito ? `${areaName} · ${item.defeito}` : areaName;
-      const descLines = doc.splitTextToSize(item.descricao || '-', 88) as string[];
-      const rowHeight = Math.max(10, descLines.length * 4.2 + 5.5);
+  const renderSectionTable = (
+    sectionTitle: string,
+    sectionRows: OrcamentoItem[],
+    accentRgb: [number, number, number]
+  ) => {
+    if (sectionRows.length === 0) return;
+    ensureSpace(18);
+
+    const drawHeader = () => {
+      doc.setFillColor(30, 34, 43);
+      doc.rect(margin, y, contentWidth, 8, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.text(sectionTitle, margin + 3, y + 5.3);
+      doc.setTextColor(226, 232, 240);
+      doc.text('QTD', margin + 124, y + 5.3, { align: 'right' });
+      doc.text('UNITÁRIO', margin + 152, y + 5.3, { align: 'right' });
+      doc.text('TOTAL', pageWidth - margin - 3, y + 5.3, { align: 'right' });
+      y += 8;
+    };
+
+    drawHeader();
+
+    sectionRows.forEach((item, index) => {
+      const areaName = AREA_MAP[item.area_do_carro]?.nome || 'Geral';
+      const descLines = doc.splitTextToSize(item.descricao || '-', 102) as string[];
+      const rowHeight = Math.max(10, descLines.length * 4.2 + 5);
 
       ensureSpace(rowHeight + 4);
-      if (y === 16) drawTableHeader();
+      if (y === 16) drawHeader();
 
       if (index % 2 === 0) {
         doc.setFillColor(248, 250, 252);
@@ -187,24 +240,14 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
       doc.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight);
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      if (item.tipo === 'peca') {
-        doc.setTextColor(234, 88, 12);
-        doc.text('PEÇA', margin + 2.5, y + 5);
-      } else {
-        doc.setTextColor(15, 118, 110);
-        doc.text('M. OBRA', margin + 2.5, y + 5);
-      }
-
-      doc.setFont('helvetica', 'bold');
       doc.setFontSize(8.8);
       doc.setTextColor(15, 23, 42);
-      doc.text(descLines, margin + 24, y + 4.8);
+      doc.text(descLines, margin + 3, y + 4.8);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(subtext, margin + 24, y + 4.8 + descLines.length * 4.1);
+      doc.text(areaName, margin + 3, y + 4.8 + descLines.length * 4.1);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
@@ -214,14 +257,27 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
 
       const lineTotal = (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
       doc.setFont('helvetica', 'bold');
-      doc.text(formatBRL(lineTotal), pageWidth - margin - 2.5, y + 5.2, { align: 'right' });
+      doc.text(formatBRL(lineTotal), pageWidth - margin - 3, y + 5.2, { align: 'right' });
 
       y += rowHeight;
     });
+
+    y += 5;
+  };
+
+  if (pecasVisiveis.length === 0 && moVisiveis.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Nenhum item com valor lançado neste orçamento.', margin + 3, y + 5);
+    y += 12;
+  } else {
+    renderSectionTable('PEÇAS', pecasVisiveis, [249, 115, 22]);
+    renderSectionTable('MÃO DE OBRA / SERVIÇOS', moVisiveis, [45, 212, 191]);
   }
 
-  y += 6;
-  ensureSpace(40);
+  y += 2;
+  ensureSpace(46);
 
   // Totais
   const totals = calcQuoteTotals(items, orcamento.desconto);
@@ -263,7 +319,7 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.setTextColor(234, 88, 12);
   doc.text(formatBRL(totals.total), pageWidth - margin - 4, totalY, { align: 'right' });
 
-  // Observações no lado esquerdo ou abaixo
+  // Observações no lado esquerdo
   if (orcamento.observacoes && orcamento.observacoes.trim()) {
     const obsWidth = contentWidth - summaryW - 6;
     const obsLines = doc.splitTextToSize(orcamento.observacoes.trim(), obsWidth - 6) as string[];
@@ -277,6 +333,19 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     doc.text(obsLines, margin, y + 10);
   }
 
+  // Link de aprovação online no rodapé
+  const approvalLink = buildApprovalLink(orcamento.token);
+  if (approvalLink) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(234, 88, 12);
+    doc.text('Aprovação online do cliente:', margin, pageHeight - 19);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(37, 99, 235);
+    doc.textWithLink(approvalLink, margin, pageHeight - 14.8, { url: approvalLink });
+  }
+
   // Rodapé
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
@@ -284,7 +353,7 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.text(
     `Orçamento válido por ${orcamento.validade_dias} dias a partir de ${formatDateBR(orcamento.criado_em)}. Valores sujeitos a confirmação de estoque.`,
     pageWidth / 2,
-    pageHeight - 10,
+    pageHeight - 8,
     { align: 'center' }
   );
 

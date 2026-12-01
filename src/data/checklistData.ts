@@ -1,10 +1,270 @@
-import type { AreaId, OrcamentoStatus } from '../types';
+import type { AreaId, OrcamentoStatus, Veiculo } from '../types';
 
 export interface CarAreaDefinition {
   id: AreaId;
   nome: string;
   resumo: string;
   defeitosComuns: string[];
+}
+
+export const DEFECT_SUGGESTIONS: Record<string, { peca: string; maoDeObra: string }> = {
+  // Motor
+  'Vazamento de óleo': {
+    peca: 'Junta / retentor de vedação',
+    maoDeObra: 'Reparo de vazamento de óleo',
+  },
+  'Correia dentada gasta / trincada': {
+    peca: 'Kit correia dentada e tensor',
+    maoDeObra: 'Troca da correia dentada',
+  },
+  'Velas ou bobina com falha': {
+    peca: 'Jogo de velas / bobina de ignição',
+    maoDeObra: 'Troca de velas / bobina',
+  },
+  'Superaquecimento / vazamento de água': {
+    peca: 'Mangueira / válvula termostática / aditivo',
+    maoDeObra: 'Revisão do sistema de arrefecimento',
+  },
+  'Coxim do motor estourado': {
+    peca: 'Coxim do motor',
+    maoDeObra: 'Troca do coxim do motor',
+  },
+  'Filtro de óleo / ar saturado': {
+    peca: 'Filtro de óleo e filtro de ar',
+    maoDeObra: 'Troca de óleo e filtros',
+  },
+  'Junta da tampa de válvulas vazando': {
+    peca: 'Junta da tampa de válvulas',
+    maoDeObra: 'Troca da junta da tampa de válvulas',
+  },
+
+  // Freios
+  'Pastilha gasta': {
+    peca: 'Jogo de pastilhas de freio',
+    maoDeObra: 'Troca das pastilhas de freio',
+  },
+  'Disco empenado ou abaixo da medida': {
+    peca: 'Par de discos de freio',
+    maoDeObra: 'Troca dos discos de freio',
+  },
+  'Fluido de freio baixo ou contaminado': {
+    peca: 'Fluido de freio DOT 4',
+    maoDeObra: 'Sangria e troca do fluido de freio',
+  },
+  'Ruído ou assobio ao frear': {
+    peca: 'Kit pastilhas / limpeza de freio',
+    maoDeObra: 'Revisão e limpeza do sistema de freios',
+  },
+  'Pinça de freio travando': {
+    peca: 'Reparo / pinça de freio',
+    maoDeObra: 'Manutenção na pinça de freio',
+  },
+  'Lona / tambor traseiro gasto': {
+    peca: 'Jogo de sapatas / tambor traseiro',
+    maoDeObra: 'Troca de lonas / freio traseiro',
+  },
+  'Flexível de freio ressecado': {
+    peca: 'Flexível de freio',
+    maoDeObra: 'Troca do flexível e sangria',
+  },
+
+  // Suspensão
+  'Amortecedor vazando ou sem ação': {
+    peca: 'Par de amortecedores + kit batente',
+    maoDeObra: 'Troca dos amortecedores',
+  },
+  'Bucha da bandeja estourada': {
+    peca: 'Kit buchas da bandeja',
+    maoDeObra: 'Troca das buchas da bandeja',
+  },
+  'Pivô com folga': {
+    peca: 'Pivô de suspensão',
+    maoDeObra: 'Troca do pivô de suspensão',
+  },
+  'Bieleta quebrada ou com folga': {
+    peca: 'Par de bieletas',
+    maoDeObra: 'Troca das bieletas',
+  },
+  'Mola cansada ou quebrada': {
+    peca: 'Par de molas helicoidais',
+    maoDeObra: 'Troca das molas de suspensão',
+  },
+  'Batente / coifa danificada': {
+    peca: 'Kit batente e coifa',
+    maoDeObra: 'Troca do kit batente e coifa',
+  },
+  'Coxim do amortecedor ruidoso': {
+    peca: 'Coxim superior do amortecedor',
+    maoDeObra: 'Troca do coxim do amortecedor',
+  },
+
+  // Direção
+  'Folga na caixa de direção': {
+    peca: 'Reparo / caixa de direção',
+    maoDeObra: 'Revisão / troca da caixa de direção',
+  },
+  'Terminal de direção gasto': {
+    peca: 'Terminal de direção',
+    maoDeObra: 'Troca do terminal de direção',
+  },
+  'Barra axial com folga': {
+    peca: 'Barra axial de direção',
+    maoDeObra: 'Troca da barra axial',
+  },
+  'Vazamento de fluido hidráulico': {
+    peca: 'Mangueira / fluido de direção hidráulica',
+    maoDeObra: 'Reparo de vazamento na direção',
+  },
+  'Bomba de direção ruidosa': {
+    peca: 'Bomba da direção hidráulica',
+    maoDeObra: 'Troca da bomba de direção',
+  },
+  'Necessita alinhamento': {
+    peca: 'Ajuste de geometria',
+    maoDeObra: 'Alinhamento de direção',
+  },
+
+  // Elétrica
+  'Bateria fraca / não segura carga': {
+    peca: 'Bateria automotiva nova',
+    maoDeObra: 'Substituição e teste de bateria',
+  },
+  'Alternador não carrega': {
+    peca: 'Regulador / rolamento / alternador',
+    maoDeObra: 'Reparo ou troca do alternador',
+  },
+  'Motor de partida falhando': {
+    peca: 'Reparo / bendix / motor de partida',
+    maoDeObra: 'Manutenção no motor de partida',
+  },
+  'Lâmpada / farol queimado': {
+    peca: 'Lâmpada automotiva',
+    maoDeObra: 'Troca de lâmpada e regulagem',
+  },
+  'Curto-circuito ou fusível queimado': {
+    peca: 'Fusíveis / chicote elétrico',
+    maoDeObra: 'Diagnóstico e reparo elétrico',
+  },
+  'Falha em sensor / injeção eletrônica': {
+    peca: 'Sensor / atuador de injeção',
+    maoDeObra: 'Diagnóstico com scanner e troca de sensor',
+  },
+
+  // Escapamento
+  'Silencioso furado ou podre': {
+    peca: 'Silencioso traseiro / intermediário',
+    maoDeObra: 'Troca do silencioso de escape',
+  },
+  'Vazamento na junta / coletor': {
+    peca: 'Junta do coletor de escape',
+    maoDeObra: 'Troca da junta de escapamento',
+  },
+  'Catalisador entupido ou danificado': {
+    peca: 'Catalisador novo',
+    maoDeObra: 'Troca do catalisador',
+  },
+  'Coxim de escape solto ou rompido': {
+    peca: 'Jogo de coxins do escapamento',
+    maoDeObra: 'Troca dos coxins e fixação',
+  },
+  'Ruído excessivo no escapamento': {
+    peca: 'Tubo / abafador de escape',
+    maoDeObra: 'Reparo no sistema de escapamento',
+  },
+  'Sonda lambda com falha': {
+    peca: 'Sonda lambda',
+    maoDeObra: 'Troca da sonda lambda',
+  },
+
+  // Pneus
+  'Pneu careca / no limite TWI': {
+    peca: 'Pneu novo',
+    maoDeObra: 'Montagem e balanceamento',
+  },
+  'Desgaste irregular (ombro ou centro)': {
+    peca: 'Pneu / bico novo',
+    maoDeObra: 'Alinhamento e rodízio de pneus',
+  },
+  'Furo ou bolha lateral': {
+    peca: 'Pneu / reparo',
+    maoDeObra: 'Troca / conserto de pneu',
+  },
+  'Válvula / bico vazando': {
+    peca: 'Válvula / bico novo',
+    maoDeObra: 'Troca de válvula do pneu',
+  },
+  'Necessita balanceamento e rodízio': {
+    peca: 'Chumbos de balanceamento',
+    maoDeObra: 'Balanceamento e rodízio das rodas',
+  },
+
+  // Ar-condicionado
+  'Gás baixo / não gela': {
+    peca: 'Carga de gás R134a + contraste',
+    maoDeObra: 'Recarga de gás e teste de estanqueidade',
+  },
+  'Compressor com ruído ou travado': {
+    peca: 'Compressor de ar-condicionado',
+    maoDeObra: 'Troca do compressor e carga de gás',
+  },
+  'Filtro de cabine muito sujo': {
+    peca: 'Filtro de cabine (ar-condicionado)',
+    maoDeObra: 'Troca do filtro e higienização',
+  },
+  'Vazamento em mangueira ou condensador': {
+    peca: 'Mangueira / condensador de ar',
+    maoDeObra: 'Reparo de vazamento e carga de gás',
+  },
+  'Eletroventilador não arma': {
+    peca: 'Eletroventilador / relé',
+    maoDeObra: 'Troca do eletroventilador',
+  },
+
+  // Câmbio
+  'Embreagem patinando ou pedal duro': {
+    peca: 'Kit de embreagem novo (platô, disco e rolamento)',
+    maoDeObra: 'Troca do kit de embreagem',
+  },
+  'Dificuldade para engatar marchas': {
+    peca: 'Atuador / trambulador / cabos de marcha',
+    maoDeObra: 'Reparo no acionamento das marchas',
+  },
+  'Vazamento de óleo no câmbio': {
+    peca: 'Retentor / óleo de câmbio',
+    maoDeObra: 'Troca de retentor e óleo do câmbio',
+  },
+  'Coifa da homocinética rasgada': {
+    peca: 'Kit coifa da homocinética + graxa',
+    maoDeObra: 'Troca da coifa da homocinética',
+  },
+  'Junta homocinética estalando': {
+    peca: 'Junta homocinética nova',
+    maoDeObra: 'Troca da junta homocinética',
+  },
+  'Atuador / cilindro de embreagem vazando': {
+    peca: 'Cilindro / atuador de embreagem',
+    maoDeObra: 'Troca do atuador e sangria',
+  },
+};
+
+export function getDefectDefaults(defeito: string, veiculo?: Veiculo | null): {
+  peca: string;
+  maoDeObra: string;
+} {
+  const carSuffix = veiculo
+    ? ` (${[veiculo.marca, veiculo.modelo, veiculo.ano].filter(Boolean).join(' ')})`
+    : '';
+  const preset = DEFECT_SUGGESTIONS[defeito];
+  if (preset) {
+    return {
+      peca: `${preset.peca}${carSuffix}`,
+      maoDeObra: preset.maoDeObra,
+    };
+  }
+  return {
+    peca: `Peça para ${defeito.toLowerCase()}${carSuffix}`,
+    maoDeObra: `Serviço / reparo: ${defeito.toLowerCase()}`,
+  };
 }
 
 export const CAR_AREAS: CarAreaDefinition[] = [

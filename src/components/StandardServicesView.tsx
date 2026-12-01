@@ -4,6 +4,7 @@ import { formatBRL } from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { ServicoPadrao } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+import { CurrencyInput } from './CurrencyInput';
 
 interface StandardServicesViewProps {
   userId: string;
@@ -20,7 +21,7 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ServicoPadrao | null>(null);
   const [nome, setNome] = useState('');
-  const [valor, setValor] = useState('');
+  const [valor, setValor] = useState<number>(0);
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -30,7 +31,7 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
   const openNew = () => {
     setEditing(null);
     setNome('');
-    setValor('');
+    setValor(0);
     setErrorMsg(null);
     setModalOpen(true);
   };
@@ -38,7 +39,7 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
   const openEdit = (s: ServicoPadrao) => {
     setEditing(s);
     setNome(s.nome);
-    setValor(String(s.valor));
+    setValor(Number(s.valor) || 0);
     setErrorMsg(null);
     setModalOpen(true);
   };
@@ -46,9 +47,8 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supabase) return;
-    const numericValor = Number(valor.replace(',', '.'));
-    if (!nome.trim() || Number.isNaN(numericValor) || numericValor < 0) {
-      setErrorMsg('Informe um nome válido e um valor numérico.');
+    if (!nome.trim() || valor < 0) {
+      setErrorMsg('Informe um nome válido e um valor.');
       return;
     }
 
@@ -58,7 +58,7 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
       if (editing) {
         const { error } = await supabase
           .from('servicos_padrao')
-          .update({ nome: nome.trim(), valor: numericValor })
+          .update({ nome: nome.trim(), valor })
           .eq('id', editing.id)
           .eq('user_id', userId);
         if (error) throw error;
@@ -66,7 +66,7 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
         const { error } = await supabase.from('servicos_padrao').insert({
           user_id: userId,
           nome: nome.trim(),
-          valor: numericValor,
+          valor,
         });
         if (error) throw error;
       }
@@ -226,16 +226,12 @@ export const StandardServicesView: React.FC<StandardServicesViewProps> = ({
 
               <div>
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                  Valor fixo (R$) *
+                  Valor fixo *
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                <CurrencyInput
                   required
                   value={valor}
-                  onChange={(e) => setValor(e.target.value)}
-                  placeholder="120.00"
+                  onChange={setValor}
                   className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-slate-100 focus:border-orange-500 focus:outline-none"
                 />
               </div>

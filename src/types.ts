@@ -25,8 +25,16 @@ export interface Oficina {
   logo_url: string | null;
   telefone: string;
   email: string;
+  documento: string | null;
   endereco: string;
-  cnpj_cpf: string | null;
+  cep: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+  cnpj_cpf?: string | null;
 }
 
 export interface Cliente {
@@ -58,6 +66,8 @@ export interface Orcamento {
   validade_dias: number;
   observacoes: string;
   criado_em: string;
+  token?: string | null;
+  aprovado_em?: string | null;
   // Joins opcionais no front
   clientes?: Cliente | null;
   veiculos?: Veiculo | null;
@@ -73,6 +83,8 @@ export interface OrcamentoItem {
   tipo: ItemTipo;
   quantidade: number;
   valor_unitario: number;
+  urgencia?: 'vermelho' | 'amarelo' | 'verde';
+  decisao?: 'pendente' | 'aprovado' | 'recusado';
 }
 
 export interface Fornecedor {
@@ -90,9 +102,17 @@ export interface ServicoPadrao {
   valor: number;
 }
 
+export interface DefeitoPersonalizado {
+  id: string;
+  user_id: string;
+  area: AreaId | string;
+  nome: string;
+}
+
 export type AppTab =
   | 'inicio'
   | 'clientes'
   | 'fornecedores'
   | 'servicos'
+  | 'defeitos'
   | 'oficina';

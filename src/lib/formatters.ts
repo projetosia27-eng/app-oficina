@@ -1,4 +1,12 @@
+import { AREA_MAP } from '../data/checklistData';
 import type { Cliente, Oficina, Orcamento, OrcamentoItem, Veiculo } from '../types';
+
+export const PUBLIC_APPROVAL_BASE_URL = 'https://app-oficina-t4fo.vercel.app';
+
+export function buildApprovalLink(token: string | null | undefined): string | null {
+  if (!token) return null;
+  return `${PUBLIC_APPROVAL_BASE_URL}/?orcamento=${encodeURIComponent(token)}`;
+}
 
 export function formatBRL(value: number | string | null | undefined): string {
   const num = Number(value) || 0;
@@ -16,6 +24,19 @@ export function formatDateBR(isoDate: string | null | undefined): string {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
+  });
+}
+
+export function formatDateTimeBR(isoDate: string | null | undefined): string {
+  if (!isoDate) return '-';
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -68,6 +89,179 @@ export function calcQuoteTotals(items: OrcamentoItem[], desconto: number) {
   };
 }
 
+/**
+ * Separa os dados de um orçamento em 3 listas distintas e legíveis:
+ * 1) Defeitos identificados (únicos, com área do carro)
+ * 2) Peças
+ * 3) Mão de obra
+ */
+export function splitQuoteSections(items: OrcamentoItem[]) {
+  const defectsSeen = new Set<string>();
+  const defeitos: { areaNome: string; defeito: string }[] = [];
+  const pecas: OrcamentoItem[] = [];
+  const maosDeObra: OrcamentoItem[] = [];
+
+  for (const item of items) {
+    if (item.defeito && item.defeito.trim() && item.defeito !== 'Serviço padrão') {
+      const key = `${item.area_do_carro}::${item.defeito.trim()}`;
+      if (!defeitos.some((d) => `${d.areaNome}::${d.defeito}` === key) && !defectsSeen.has(key)) {
+        defectsSeen.add(key);
+        const areaNome = AREA_MAP[item.area_do_carro]?.nome || 'Geral';
+        defeitos.push({ areaNome, defeito: item.defeito.trim() });
+      }
+    }
+
+    if (item.tipo === 'peca') {
+      pecas.push(item);
+    } else {
+      maosDeObra.push(item);
+    }
+  }
+
+  return { defeitos, pecas, maosDeObra };
+}
+
+export type UrgencyLevel = 'vermelho' | 'amarelo' | 'verde';
+
+export interface DefectGroup {
+  key: string;
+  areaId: string;
+  areaName: string;
+  defeito: string;
+  urgencia: UrgencyLevel;
+  items: OrcamentoItem[];
+  pecas: OrcamentoItem[];
+  maosDeObra: OrcamentoItem[];
+  subtotalGroup: number;
+}
+
+export function getUrgencyInfo(urgency?: UrgencyLevel | string) {
+  switch (urgency) {
+    case 'vermelho':
+      return {
+        level: 'vermelho' as UrgencyLevel,
+        label: 'Urgente (segurança)',
+        shortLabel: 'Urgente',
+        colorClass: 'text-red-400',
+        bgClass: 'bg-red-500/15',
+        borderClass: 'border-red-500/40',
+        dotClass: 'bg-red-500',
+      };
+    case 'verde':
+      return {
+        level: 'verde' as UrgencyLevel,
+        label: 'Pode esperar',
+        shortLabel: 'Pode esperar',
+        colorClass: 'text-emerald-400',
+        bgClass: 'bg-emerald-500/15',
+        borderClass: 'border-emerald-500/40',
+        dotClass: 'bg-emerald-500',
+      };
+    case 'amarelo':
+    default:
+      return {
+        level: 'amarelo' as UrgencyLevel,
+        label: 'Resolver em breve',
+        shortLabel: 'Em breve',
+        colorClass: 'text-amber-400',
+        bgClass: 'bg-amber-500/15',
+        borderClass: 'border-amber-500/40',
+        dotClass: 'bg-amber-500',
+      };
+  }
+}
+
+export function groupItemsByDefect(items: OrcamentoItem[]): DefectGroup[] {
+  const map = new Map<
+    string,
+    {
+      areaId: string;
+      areaName: string;
+      defeito: string;
+      urgencia: UrgencyLevel;
+      items: OrcamentoItem[];
+    }
+  >();
+
+  for (const it of items) {
+    if (!it.defeito || !it.defeito.trim()) {
+      const key = `geral::${it.id}`;
+      map.set(key, {
+        areaId: it.area_do_carro || 'geral',
+        areaName: AREA_MAP[it.area_do_carro]?.nome || 'Outros',
+        defeito: it.descricao || 'Item avulso',
+        urgencia: it.urgencia || 'amarelo',
+        items: [it],
+      });
+      continue;
+    }
+    const key = `${it.area_do_carro}::${it.defeito.trim()}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        areaId: it.area_do_carro,
+        areaName: AREA_MAP[it.area_do_carro]?.nome || 'Geral',
+        defeito: it.defeito.trim(),
+        urgencia: it.urgencia || 'amarelo',
+        items: [],
+      });
+    }
+    const group = map.get(key)!;
+    group.items.push(it);
+    if (it.urgencia === 'vermelho') {
+      group.urgencia = 'vermelho';
+    } else if (it.urgencia === 'amarelo' && group.urgencia !== 'vermelho') {
+      group.urgencia = 'amarelo';
+    } else if (
+      it.urgencia === 'verde' &&
+      group.urgencia !== 'vermelho' &&
+      group.urgencia !== 'amarelo'
+    ) {
+      group.urgencia = 'verde';
+    }
+  }
+
+  const groups: DefectGroup[] = [];
+  map.forEach((val, key) => {
+    const pecas = val.items.filter((i) => i.tipo === 'peca');
+    const maosDeObra = val.items.filter((i) => i.tipo === 'mao_de_obra');
+    const subtotalGroup = val.items.reduce(
+      (acc, i) => acc + (Number(i.quantidade) || 0) * (Number(i.valor_unitario) || 0),
+      0
+    );
+    groups.push({
+      key,
+      areaId: val.areaId,
+      areaName: val.areaName,
+      defeito: val.defeito,
+      urgencia: val.urgencia,
+      items: val.items,
+      pecas,
+      maosDeObra,
+      subtotalGroup,
+    });
+  });
+
+  const order: Record<UrgencyLevel, number> = { vermelho: 1, amarelo: 2, verde: 3 };
+  groups.sort((a, b) => (order[a.urgencia] || 2) - (order[b.urgencia] || 2));
+
+  return groups;
+}
+
+export function calcUrgencySubtotals(items: OrcamentoItem[]) {
+  const groups = groupItemsByDefect(items);
+  let urgente = 0;
+  let emBreve = 0;
+  let podeEsperar = 0;
+
+  for (const g of groups) {
+    if (g.urgencia === 'vermelho') urgente += g.subtotalGroup;
+    else if (g.urgencia === 'verde') podeEsperar += g.subtotalGroup;
+    else emBreve += g.subtotalGroup;
+  }
+
+  return { urgente, emBreve, podeEsperar };
+}
+
 export function buildSupplierQuoteWhatsAppUrl(params: {
   supplierPhone: string;
   supplierName: string;
@@ -100,28 +294,84 @@ export function buildClientQuoteWhatsAppUrl(params: {
   const phone = sanitizePhoneForWhatsApp(params.cliente?.telefone || '');
   const totals = calcQuoteTotals(params.items, params.orcamento.desconto);
   const oficinaNome = params.oficina?.nome || 'OficinaPro';
+  const approvalLink = buildApprovalLink(params.orcamento.token);
   const carro = params.veiculo
     ? `${params.veiculo.marca} ${params.veiculo.modelo} ${params.veiculo.ano} (${formatPlacaDisplay(params.veiculo.placa)})`
     : 'Veículo';
 
-  const linhas = params.items
-    .map(
-      (i) =>
-        `- ${i.tipo === 'peca' ? '[Peça]' : '[M.O.]'} ${i.descricao} (${i.quantidade}x ${formatBRL(i.valor_unitario)})`
-    )
-    .join('\n');
+  const { defeitos, pecas, maosDeObra } = splitQuoteSections(params.items);
+  const pecasComValor = pecas.filter((p) => (Number(p.valor_unitario) || 0) > 0);
+  const moComValor = maosDeObra.filter((m) => (Number(m.valor_unitario) || 0) > 0);
+
+  const sections: string[] = [];
+
+  if (defeitos.length > 0) {
+    sections.push(
+      `*Defeitos identificados:*\n${defeitos
+        .map((d) => `• ${d.areaNome}: ${d.defeito}`)
+        .join('\n')}`
+    );
+  }
+
+  if (pecasComValor.length > 0) {
+    sections.push(
+      `*Peças:*\n${pecasComValor
+        .map((p) => {
+          const lineTotal = (Number(p.quantidade) || 0) * (Number(p.valor_unitario) || 0);
+          return `• ${p.quantidade}x ${p.descricao} — ${formatBRL(lineTotal)}`;
+        })
+        .join('\n')}`
+    );
+  }
+
+  if (moComValor.length > 0) {
+    sections.push(
+      `*Mão de obra:*\n${moComValor
+        .map((m) => {
+          const lineTotal = (Number(m.quantidade) || 0) * (Number(m.valor_unitario) || 0);
+          return `• ${m.descricao} — ${formatBRL(lineTotal)}`;
+        })
+        .join('\n')}`
+    );
+  }
 
   const msg =
     `*ORÇAMENTO — ${oficinaNome}*\n` +
     `Cliente: ${params.cliente?.nome || '-'}\n` +
     `Veículo: ${carro}\n\n` +
-    `*Itens:*\n${linhas || 'Nenhum item lançado'}\n\n` +
+    (sections.length > 0 ? `${sections.join('\n\n')}\n\n` : '') +
     `Peças: ${formatBRL(totals.subtotalPecas)}\n` +
     `Mão de obra: ${formatBRL(totals.subtotalMaoDeObra)}\n` +
     (totals.desconto > 0 ? `Desconto: -${formatBRL(totals.desconto)}\n` : '') +
     `*Total: ${formatBRL(totals.total)}*\n` +
     `Validade: ${params.orcamento.validade_dias} dias` +
-    (params.orcamento.observacoes ? `\nObs.: ${params.orcamento.observacoes}` : '');
+    (params.orcamento.observacoes ? `\nObs.: ${params.orcamento.observacoes}` : '') +
+    (approvalLink
+      ? `\n\nPara visualizar e aprovar online, acesse:\n${approvalLink}`
+      : '');
+
+  return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+}
+
+export function buildClientApprovalWhatsAppUrl(params: {
+  cliente?: Cliente | null;
+  veiculo?: Veiculo | null;
+  oficina?: Oficina | null;
+  orcamento: Orcamento;
+  items: OrcamentoItem[];
+}): string {
+  const phone = sanitizePhoneForWhatsApp(params.cliente?.telefone || '');
+  const totals = calcQuoteTotals(params.items, params.orcamento.desconto);
+  const oficinaNome = params.oficina?.nome || 'OficinaPro';
+  const approvalLink = buildApprovalLink(params.orcamento.token) || '';
+  const carro = params.veiculo
+    ? `${params.veiculo.marca} ${params.veiculo.modelo} (${formatPlacaDisplay(params.veiculo.placa)})`
+    : 'seu veículo';
+
+  const msg =
+    `Olá ${params.cliente?.nome || ''}! Aqui é da *${oficinaNome}*.\n` +
+    `O orçamento para ${carro} no valor de *${formatBRL(totals.total)}* está pronto.\n\n` +
+    `Confira os detalhes (defeitos, peças e mão de obra) e aprove com 1 clique pelo link abaixo:\n${approvalLink}`;
 
   return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
 }
@@ -137,18 +387,56 @@ export function buildClientEmailMailtoUrl(params: {
   const totals = calcQuoteTotals(params.items, params.orcamento.desconto);
   const oficinaNome = params.oficina?.nome || 'OficinaPro';
   const placa = formatPlacaDisplay(params.veiculo?.placa);
+  const approvalLink = buildApprovalLink(params.orcamento.token);
   const subject = `Orçamento ${placa} — ${oficinaNome}`;
+
+  const { defeitos, pecas, maosDeObra } = splitQuoteSections(params.items);
+  const pecasComValor = pecas.filter((p) => (Number(p.valor_unitario) || 0) > 0);
+  const moComValor = maosDeObra.filter((m) => (Number(m.valor_unitario) || 0) > 0);
+
+  const detailLines: string[] = [];
+  if (defeitos.length > 0) {
+    detailLines.push('Defeitos identificados:');
+    defeitos.forEach((d) => detailLines.push(`- ${d.areaNome}: ${d.defeito}`));
+    detailLines.push('');
+  }
+  if (pecasComValor.length > 0) {
+    detailLines.push('Peças:');
+    pecasComValor.forEach((p) =>
+      detailLines.push(
+        `- ${p.quantidade}x ${p.descricao}: ${formatBRL(
+          (Number(p.quantidade) || 0) * (Number(p.valor_unitario) || 0)
+        )}`
+      )
+    );
+    detailLines.push('');
+  }
+  if (moComValor.length > 0) {
+    detailLines.push('Mão de obra:');
+    moComValor.forEach((m) =>
+      detailLines.push(
+        `- ${m.descricao}: ${formatBRL(
+          (Number(m.quantidade) || 0) * (Number(m.valor_unitario) || 0)
+        )}`
+      )
+    );
+    detailLines.push('');
+  }
 
   const body =
     `Olá ${params.cliente?.nome || ''},\n\n` +
     `Segue em anexo o PDF do orçamento para o veículo ${params.veiculo?.marca || ''} ${params.veiculo?.modelo || ''} (${placa}).\n\n` +
+    (detailLines.length > 0 ? `${detailLines.join('\n')}` : '') +
     `Resumo:\n` +
     `Peças: ${formatBRL(totals.subtotalPecas)}\n` +
     `Mão de obra: ${formatBRL(totals.subtotalMaoDeObra)}\n` +
     (totals.desconto > 0 ? `Desconto: -${formatBRL(totals.desconto)}\n` : '') +
     `Total: ${formatBRL(totals.total)}\n` +
-    `Validade do orçamento: ${params.orcamento.validade_dias} dias.\n\n` +
-    `Qualquer dúvida estamos à disposição!\n` +
+    `Validade do orçamento: ${params.orcamento.validade_dias} dias.\n` +
+    (approvalLink
+      ? `\nVocê também pode visualizar e aprovar o orçamento online pelo link:\n${approvalLink}\n`
+      : '') +
+    `\nQualquer dúvida estamos à disposição!\n` +
     `${oficinaNome}${params.oficina?.telefone ? ` · ${params.oficina.telefone}` : ''}`;
 
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;

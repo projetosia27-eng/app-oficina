@@ -1,9 +1,12 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
-  Database,
-  LogOut,
   Save,
   Trash2,
   Upload,
@@ -12,7 +15,6 @@ import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Oficina } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { PWAInstallButton } from './PWAInstallButton';
-import { SqlSetupModal } from './SqlSetupModal';
 
 const MAX_LOGO_BYTES = 1024 * 1024; // 1 MB (plano gratuito Supabase)
 
@@ -21,7 +23,36 @@ interface WorkshopProfileViewProps {
   userEmail: string;
   oficina: Oficina | null;
   onUpdated: (oficina: Oficina) => void;
-  onSignOut: () => void;
+}
+
+function formatPhone(v: string) {
+  const d = v.replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 2) return d ? `(${d}` : '';
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
+function formatCep(v: string) {
+  const d = v.replace(/\D/g, '').slice(0, 8);
+  if (d.length <= 5) return d;
+  return `${d.slice(0, 5)}-${d.slice(5)}`;
+}
+
+function formatDocumento(v: string) {
+  const d = v.replace(/\D/g, '').slice(0, 14);
+  if (d.length <= 11) {
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+    if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+    return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+  } else {
+    if (d.length <= 2) return d;
+    if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
+    if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
+    if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+    return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  }
 }
 
 export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
@@ -29,46 +60,137 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
   userEmail,
   oficina,
   onUpdated,
-  onSignOut,
 }) => {
   const [nome, setNome] = useState(oficina?.nome || '');
-  const [telefone, setTelefone] = useState(oficina?.telefone || '');
+  const [telefone, setTelefone] = useState(formatPhone(oficina?.telefone || ''));
   const [email, setEmail] = useState(oficina?.email || userEmail || '');
-  const [endereco, setEndereco] = useState(oficina?.endereco || '');
-  const [cnpjCpf, setCnpjCpf] = useState(oficina?.cnpj_cpf || '');
+  const [documento, setDocumento] = useState(formatDocumento(oficina?.documento || oficina?.cnpj_cpf || ''));
+  
+  const [cep, setCep] = useState(formatCep(oficina?.cep || ''));
+  const [logradouro, setLogradouro] = useState(oficina?.logradouro || '');
+  const [numero, setNumero] = useState(oficina?.numero || '');
+  const [complemento, setComplemento] = useState(oficina?.complemento || '');
+  const [bairro, setBairro] = useState(oficina?.bairro || '');
+  const [cidade, setCidade] = useState(oficina?.cidade || '');
+  const [uf, setUf] = useState(oficina?.uf || '');
+
   const [logoUrl, setLogoUrl] = useState<string | null>(oficina?.logo_url || null);
 
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [cepLoading, setCepLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
-  const [showSql, setShowSql] = useState(false);
 
+  const numeroInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (oficina) {
-      setNome(oficina.nome || '');
-      setTelefone(oficina.telefone || '');
-      setEmail(oficina.email || userEmail || '');
-      setEndereco(oficina.endereco || '');
-      setCnpjCpf(oficina.cnpj_cpf || '');
-      setLogoUrl(oficina.logo_url || null);
+    const loadOficina = async () => {
+      if (!supabase) return;
+      try {
+        const { data, error } = await supabase
+          .from('oficinas')
+          .select('*')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (error) throw error;
+        if (data) {
+          setNome(data.nome || '');
+          setTelefone(formatPhone(data.telefone || ''));
+          setEmail(data.email || userEmail || '');
+          setDocumento(formatDocumento(data.documento || data.cnpj_cpf || ''));
+          setCep(formatCep(data.cep || ''));
+          setLogradouro(data.logradouro || '');
+          setNumero(data.numero || '');
+          setComplemento(data.complemento || '');
+          setBairro(data.bairro || '');
+          setCidade(data.cidade || '');
+          setUf(data.uf || '');
+          setLogoUrl(data.logo_url || null);
+        } else if (oficina) {
+          setNome(oficina.nome || '');
+          setTelefone(formatPhone(oficina.telefone || ''));
+          setEmail(oficina.email || userEmail || '');
+          setDocumento(formatDocumento(oficina.documento || oficina.cnpj_cpf || ''));
+          setCep(formatCep(oficina.cep || ''));
+          setLogradouro(oficina.logradouro || '');
+          setNumero(oficina.numero || '');
+          setComplemento(oficina.complemento || '');
+          setBairro(oficina.bairro || '');
+          setCidade(oficina.cidade || '');
+          setUf(oficina.uf || '');
+          setLogoUrl(oficina.logo_url || null);
+        } else {
+          setEmail(userEmail || '');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    loadOficina();
+  }, [userId, userEmail, oficina]);
+
+  const handleCepChange = async (val: string) => {
+    const formatted = formatCep(val);
+    setCep(formatted);
+    const clean = formatted.replace(/\D/g, '');
+
+    if (clean.length === 8) {
+      setCepLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
+        const data = await res.json();
+        if (!data.erro) {
+          if (data.logradouro) setLogradouro(data.logradouro);
+          if (data.bairro) setBairro(data.bairro);
+          if (data.localidade) setCidade(data.localidade);
+          if (data.uf) setUf(data.uf.toUpperCase());
+          setSuccessMsg('Endereço localizado pelo CEP!');
+          setTimeout(() => numeroInputRef.current?.focus(), 100);
+        } else {
+          setErrorMsg('CEP não encontrado na base de dados.');
+        }
+      } catch {
+        setErrorMsg('Erro ao consultar CEP. Preencha manualmente se necessário.');
+      } finally {
+        setCepLoading(false);
+      }
     }
-  }, [oficina, userEmail]);
+  };
+
+  const buildEnderecoString = () => {
+    const street = logradouro.trim();
+    const num = numero.trim() ? `, ${numero.trim()}` : '';
+    const comp = complemento.trim() ? ` (${complemento.trim()})` : '';
+    const bairroStr = bairro.trim() ? ` - ${bairro.trim()}` : '';
+    const cidUf = cidade.trim() && uf.trim() ? `, ${cidade.trim()}/${uf.trim().toUpperCase()}` : cidade.trim() ? `, ${cidade.trim()}` : '';
+    const cepStr = cep.trim() ? `, CEP ${cep.trim()}` : '';
+
+    const combined = `${street}${num}${comp}${bairroStr}${cidUf}${cepStr}`;
+    return combined.replace(/^,\s*/, '').trim();
+  };
 
   const persistOficina = async (nextLogoUrl: string | null) => {
     if (!supabase) return;
+    const enderecoFinal = buildEnderecoString();
     const payload = {
       user_id: userId,
       nome: nome.trim() || 'Minha Oficina',
       telefone: telefone.trim(),
       email: email.trim(),
-      endereco: endereco.trim(),
-      cnpj_cpf: cnpjCpf.trim() || null,
+      documento: documento.trim() || null,
+      cep: cep.trim() || null,
+      logradouro: logradouro.trim() || null,
+      numero: numero.trim() || null,
+      complemento: complemento.trim() || null,
+      bairro: bairro.trim() || null,
+      cidade: cidade.trim() || null,
+      uf: uf.trim().toUpperCase() || null,
+      endereco: enderecoFinal || oficina?.endereco || '',
       logo_url: nextLogoUrl,
-      atualizado_em: new Date().toISOString(),
     };
 
     const { data, error } = await supabase
@@ -88,7 +210,7 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
     setSuccessMsg(null);
 
     if (!nome.trim()) {
-      setErrorMsg('Informe o nome da oficina.');
+      setErrorMsg('O nome da oficina é obrigatório.');
       return;
     }
 
@@ -96,6 +218,28 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
     try {
       await persistOficina(logoUrl);
       setSuccessMsg('Dados da oficina salvos com sucesso!');
+      // Recarregar dados atualizados do banco
+      if (supabase) {
+        const { data } = await supabase
+          .from('oficinas')
+          .select('*')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (data) {
+          setNome(data.nome || '');
+          setTelefone(formatPhone(data.telefone || ''));
+          setEmail(data.email || userEmail || '');
+          setDocumento(formatDocumento(data.documento || data.cnpj_cpf || ''));
+          setCep(formatCep(data.cep || ''));
+          setLogradouro(data.logradouro || '');
+          setNumero(data.numero || '');
+          setComplemento(data.complemento || '');
+          setBairro(data.bairro || '');
+          setCidade(data.cidade || '');
+          setUf(data.uf || '');
+          setLogoUrl(data.logo_url || null);
+        }
+      }
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
     } finally {
@@ -125,8 +269,7 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
 
     setUploading(true);
     try {
-      const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
-      const path = `${userId}/logo-${Date.now()}.${ext}`;
+      const path = `${userId}/logo.png`;
 
       const { error: uploadError } = await supabase.storage
         .from('logos')
@@ -135,7 +278,7 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
       if (uploadError) throw uploadError;
 
       const { data: urlData } = supabase.storage.from('logos').getPublicUrl(path);
-      const publicUrl = urlData.publicUrl;
+      const publicUrl = `${urlData.publicUrl}?v=${Date.now()}`;
       setLogoUrl(publicUrl);
       await persistOficina(publicUrl);
       setSuccessMsg('Logo enviada e salva!');
@@ -172,19 +315,11 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
             Minha Oficina
           </h2>
           <p className="text-sm text-slate-400">
-            Esses dados e a logo aparecem no cabeçalho dos seus PDFs.
+            Esses dados e a logo aparecem no cabeçalho dos seus PDFs e na aprovação online.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <PWAInstallButton compact />
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-4 text-sm font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
-          >
-            <LogOut className="h-4 w-4 text-orange-400" />
-            <span>Sair</span>
-          </button>
         </div>
       </div>
 
@@ -288,9 +423,9 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
               <input
                 type="tel"
                 value={telefone}
-                onChange={(e) => setTelefone(e.target.value)}
+                onChange={(e) => setTelefone(formatPhone(e.target.value))}
                 placeholder="(11) 99999-9999"
-                className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
               />
             </div>
 
@@ -307,50 +442,125 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
               />
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-slate-200 mb-1.5">
                 CNPJ ou CPF (opcional)
               </label>
               <input
                 type="text"
-                value={cnpjCpf}
-                onChange={(e) => setCnpjCpf(e.target.value)}
-                placeholder="00.000.000/0001-00"
+                value={documento}
+                onChange={(e) => setDocumento(formatDocumento(e.target.value))}
+                placeholder="00.000.000/0001-00 ou 000.000.000-00"
+                className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+
+            {/* Endereço Detalhado */}
+            <div>
+              <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                CEP
+              </label>
+              <input
+                type="text"
+                maxLength={9}
+                value={cep}
+                onChange={(e) => handleCepChange(e.target.value)}
+                placeholder="00000-000"
+                className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+              />
+              {cepLoading && <p className="text-xs text-orange-400 mt-1">Buscando CEP...</p>}
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                Rua / Logradouro
+              </label>
+              <input
+                type="text"
+                value={logradouro}
+                onChange={(e) => setLogradouro(e.target.value)}
+                placeholder="Rua das Oficinas"
                 className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                Endereço
+                Número
               </label>
               <input
+                ref={numeroInputRef}
                 type="text"
-                value={endereco}
-                onChange={(e) => setEndereco(e.target.value)}
-                placeholder="Rua das Oficinas, 120 - Centro"
+                value={numero}
+                onChange={(e) => setNumero(e.target.value)}
+                placeholder="120"
                 className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
               />
             </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                Complemento
+              </label>
+              <input
+                type="text"
+                value={complemento}
+                onChange={(e) => setComplemento(e.target.value)}
+                placeholder="Galpão 2, Fundos"
+                className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                Bairro
+              </label>
+              <input
+                type="text"
+                value={bairro}
+                onChange={(e) => setBairro(e.target.value)}
+                placeholder="Centro"
+                className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-2">
+                <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                  Cidade
+                </label>
+                <input
+                  type="text"
+                  value={cidade}
+                  onChange={(e) => setCidade(e.target.value)}
+                  placeholder="São Paulo"
+                  className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                  UF
+                </label>
+                <input
+                  type="text"
+                  maxLength={2}
+                  value={uf}
+                  onChange={(e) => setUf(e.target.value.toUpperCase())}
+                  placeholder="SP"
+                  className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base uppercase text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+            </div>
           </div>
 
-          <div className="pt-2 flex flex-col sm:flex-row gap-3">
+          <div className="pt-2">
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 text-base font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition disabled:opacity-50"
+              className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 text-base font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition disabled:opacity-50"
             >
               <Save className="h-5 w-5" />
               <span>{saving ? 'Salvando...' : 'Salvar Dados da Oficina'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSql(true)}
-              className="min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 px-5 text-sm font-semibold text-slate-200 hover:bg-slate-800 transition"
-            >
-              <Database className="h-4 w-4 text-orange-400" />
-              <span>Script SQL</span>
             </button>
           </div>
         </form>
@@ -364,8 +574,6 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
         onConfirm={handleDeleteLogo}
         onCancel={() => setConfirmRemoveLogo(false)}
       />
-
-      <SqlSetupModal open={showSql} onClose={() => setShowSql(false)} />
     </div>
   );
 };

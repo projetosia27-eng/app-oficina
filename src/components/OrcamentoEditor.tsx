@@ -3,8 +3,10 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Copy,
   Download,
   FileText,
+  Link2,
   Mail,
   MessageCircle,
   Plus,
@@ -14,22 +16,30 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { AREA_MAP, CAR_AREAS, STATUS_OPTIONS } from '../data/checklistData';
+import { AREA_MAP, CAR_AREAS, getDefectDefaults, STATUS_OPTIONS } from '../data/checklistData';
 import {
+  buildApprovalLink,
+  buildClientApprovalWhatsAppUrl,
   buildClientEmailMailtoUrl,
   buildClientQuoteWhatsAppUrl,
   buildSupplierQuoteWhatsAppUrl,
   calcQuoteTotals,
+  calcUrgencySubtotals,
   formatBRL,
+  formatDateTimeBR,
   formatKm,
   formatPlacaDisplay,
+  getUrgencyInfo,
+  groupItemsByDefect,
   normalizePlaca,
+  UrgencyLevel,
 } from '../lib/formatters';
 import { generateQuotePdfBlob, triggerBlobDownload } from '../lib/pdfGenerator';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type {
   AreaId,
   Cliente,
+  DefeitoPersonalizado,
   Fornecedor,
   ItemTipo,
   Oficina,
@@ -41,6 +51,7 @@ import type {
 } from '../types';
 import { CarChecklistSvg } from './CarChecklistSvg';
 import { ConfirmModal } from './ConfirmModal';
+import { CurrencyInput } from './CurrencyInput';
 
 interface OrcamentoEditorProps {
   userId: string;
@@ -49,11 +60,13 @@ interface OrcamentoEditorProps {
   veiculos: Veiculo[];
   fornecedores: Fornecedor[];
   servicosPadrao: ServicoPadrao[];
+  defeitosPersonalizados: DefeitoPersonalizado[];
   initialOrcamento: Orcamento | null;
   preselectedClienteId?: string;
   preselectedVeiculoId?: string;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  onDuplicateQuote: (orcamento: Orcamento) => Promise<void>;
 }
 
 const AREA_OBS_MARKER = '--- OBSERVAÇÕES DA INSPEÇÃO ---';
@@ -100,11 +113,13 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   veiculos,
   fornecedores,
   servicosPadrao,
+  defeitosPersonalizados,
   initialOrcamento,
   preselectedClienteId,
   preselectedVeiculoId,
   onClose,
   onSaved,
+  onDuplicateQuote,
 }) => {
   const parsed = useMemo(
     () => parseObservacoes(initialOrcamento?.observacoes || ''),
@@ -113,6 +128,12 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(initialOrcamento ? 2 : 1);
   const [orcamentoId, setOrcamentoId] = useState<string | null>(initialOrcamento?.id || null);
+  const [orcamentoToken, setOrcamentoToken] = useState<string | null>(
+    initialOrcamento?.token || null
+  );
+  const [aprovadoEm, setAprovadoEm] = useState<string | null>(
+    initialOrcamento?.aprovado_em || null
+  );
 
   // Passo 1: Cliente e Veículo
   const [clienteId, setClienteId] = useState(
@@ -141,11 +162,16 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   const [areaNotes, setAreaNotes] = useState<Record<string, string>>(parsed.areaNotes);
   const [activeArea, setActiveArea] = useState<AreaId | null>(null);
 
+  // Adicionar defeito personalizado ou de uso único direto no checklist
+  const [addingCustomMode, setAddingCustomMode] = useState<'none' | 'save' | 'once'>('none');
+  const [newDefectName, setNewDefectName] = useState('');
+  const [addingDefectBusy, setAddingDefectBusy] = useState(false);
+
   // Passo 4: Resumo & Status
   const [status, setStatus] = useState<OrcamentoStatus>(
     initialOrcamento?.status || 'rascunho'
   );
-  const [desconto, setDesconto] = useState(String(initialOrcamento?.desconto ?? 0));
+  const [desconto, setDesconto] = useState<number>(Number(initialOrcamento?.desconto) || 0);
   const [validadeDias, setValidadeDias] = useState(
     String(initialOrcamento?.validade_dias ?? 7)
   );
@@ -157,7 +183,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   const [mArea, setMArea] = useState<string>('geral');
   const [mDesc, setMDesc] = useState('');
   const [mQtd, setMQtd] = useState('1');
-  const [mValor, setMValor] = useState('');
+  const [mValor, setMValor] = useState<number>(0);
 
   const [stdPickerOpen, setStdPickerOpen] = useState(false);
   const [quoteSupplierItem, setQuoteSupplierItem] = useState<OrcamentoItem | null>(null);
@@ -166,6 +192,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -208,43 +235,52 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  // Garante que o orçamento existe no banco antes de salvar itens
-  const ensureOrcamentoSaved = async (): Promise<string> => {
+  // Garante que o orçamento existe no banco antes de salvar itens ou gerar link
+  const ensureOrcamentoSaved = async (
+    overrideStatus?: OrcamentoStatus
+  ): Promise<{ id: string; token: string | null }> => {
     if (!supabase) throw new Error('Supabase não configurado.');
     if (!clienteId || !veiculoId) {
       throw new Error('Escolha um cliente e um veículo antes de continuar.');
     }
 
     const obsFinal = serializeObservacoes(generalObs, areaNotes);
+    const nextStatus = overrideStatus || status;
     const payload = {
       user_id: userId,
       cliente_id: clienteId,
       veiculo_id: veiculoId,
-      status,
-      desconto: Math.max(0, Number(desconto.replace(',', '.')) || 0),
+      status: nextStatus,
+      desconto: Math.max(0, Number(desconto) || 0),
       validade_dias: Math.max(1, Number(validadeDias) || 7),
       observacoes: obsFinal,
     };
 
     if (orcamentoId) {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('orcamentos')
         .update(payload)
         .eq('id', orcamentoId)
-        .eq('user_id', userId);
+        .eq('user_id', userId)
+        .select('id, token, aprovado_em')
+        .single();
       if (error) throw error;
-      return orcamentoId;
+      if (data?.token) setOrcamentoToken(data.token);
+      if (data?.aprovado_em) setAprovadoEm(data.aprovado_em);
+      return { id: orcamentoId, token: data?.token || orcamentoToken };
     }
 
     const { data, error } = await supabase
       .from('orcamentos')
       .insert(payload)
-      .select()
+      .select('id, token, aprovado_em')
       .single();
     if (error) throw error;
     setOrcamentoId(data.id);
+    setOrcamentoToken(data.token || null);
+    setAprovadoEm(data.aprovado_em || null);
     await onSaved();
-    return data.id;
+    return { id: data.id, token: data.token || null };
   };
 
   const handleQuickCreateClient = async (e: React.FormEvent) => {
@@ -359,14 +395,14 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     return res;
   }, [defectsByArea]);
 
-  // Marca / desmarca defeito comum no checklist visual
+  // Marca / desmarca defeito no checklist visual
   const handleToggleDefect = async (areaId: AreaId, defeito: string) => {
     if (!supabase) return;
     setErrorMsg(null);
     const alreadyChecked = defectsByArea[areaId]?.has(defeito) || false;
 
     try {
-      const id = await ensureOrcamentoSaved();
+      const { id } = await ensureOrcamentoSaved();
 
       if (alreadyChecked) {
         const toRemove = items.filter(
@@ -379,13 +415,13 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           setItems((prev) => prev.filter((it) => !ids.includes(it.id)));
         }
       } else {
-        // Cria item de Peça + item de Mão de obra para o mecânico preencher valores
+        const defaults = getDefectDefaults(defeito, selectedVeiculo);
         const newRows = [
           {
             orcamento_id: id,
             area_do_carro: areaId,
             defeito,
-            descricao: `${defeito} (Peça)`,
+            descricao: defaults.peca,
             tipo: 'peca' as ItemTipo,
             quantidade: 1,
             valor_unitario: 0,
@@ -394,7 +430,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             orcamento_id: id,
             area_do_carro: areaId,
             defeito,
-            descricao: `Mão de obra: ${defeito}`,
+            descricao: defaults.maoDeObra,
             tipo: 'mao_de_obra' as ItemTipo,
             quantidade: 1,
             valor_unitario: 0,
@@ -412,17 +448,116 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     }
   };
 
+  const handleUpdateDefectUrgency = async (
+    areaId: string,
+    defeito: string,
+    urgencia: UrgencyLevel
+  ) => {
+    if (!supabase) return;
+    setErrorMsg(null);
+    try {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.area_do_carro === areaId && it.defeito === defeito
+            ? { ...it, urgencia }
+            : it
+        )
+      );
+
+      if (orcamentoId) {
+        const { error } = await supabase
+          .from('orcamento_itens')
+          .update({ urgencia })
+          .eq('orcamento_id', orcamentoId)
+          .eq('area_do_carro', areaId)
+          .eq('defeito', defeito);
+        if (error) throw error;
+      }
+      showToast('Urgência atualizada!');
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    }
+  };
+
+  const handleAddItemToDefect = async (
+    areaId: string,
+    defeito: string,
+    tipo: ItemTipo
+  ) => {
+    if (!supabase) return;
+    setErrorMsg(null);
+    try {
+      const { id } = await ensureOrcamentoSaved();
+      const defaults = getDefectDefaults(defeito, selectedVeiculo);
+      const { data, error } = await supabase
+        .from('orcamento_itens')
+        .insert({
+          orcamento_id: id,
+          area_do_carro: areaId,
+          defeito,
+          descricao: tipo === 'peca' ? defaults.peca : defaults.maoDeObra,
+          tipo,
+          quantidade: 1,
+          valor_unitario: 0,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      setItems((prev) => [...prev, data as OrcamentoItem]);
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    }
+  };
+
+  // Adiciona defeito personalizado (salvo para próximos orçamentos) OU avulso de uso único
+  const handleCreateCustomOrOneOffDefect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase || !activeArea || !newDefectName.trim()) return;
+    const cleanName = newDefectName.trim();
+
+    setAddingDefectBusy(true);
+    setErrorMsg(null);
+    try {
+      if (addingCustomMode === 'save') {
+        const { error } = await supabase.from('defeitos_personalizados').insert({
+          user_id: userId,
+          area: activeArea,
+          nome: cleanName,
+        });
+        if (error) throw error;
+        await onSaved();
+      }
+
+      if (!defectsByArea[activeArea]?.has(cleanName)) {
+        await handleToggleDefect(activeArea, cleanName);
+      }
+
+      setNewDefectName('');
+      setAddingCustomMode('none');
+      showToast(
+        addingCustomMode === 'save'
+          ? 'Defeito salvo na sua lista e marcado!'
+          : 'Defeito avulso adicionado a este orçamento!'
+      );
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    } finally {
+      setAddingDefectBusy(false);
+    }
+  };
+
   const handleSaveAreaNote = async () => {
     try {
       await ensureOrcamentoSaved();
       setActiveArea(null);
+      setAddingCustomMode('none');
+      setNewDefectName('');
       showToast('Checklist da área salvo.');
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
     }
   };
 
-  // Atualiza item localmente e no Supabase
   const updateItemLocal = (id: string, patch: Partial<OrcamentoItem>) => {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   };
@@ -443,7 +578,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     setSaving(true);
     setErrorMsg(null);
     try {
-      const id = await ensureOrcamentoSaved();
+      const { id } = await ensureOrcamentoSaved();
       const { data, error } = await supabase
         .from('orcamento_itens')
         .insert({
@@ -453,7 +588,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           descricao: mDesc.trim(),
           tipo: mTipo,
           quantidade: Math.max(0.1, Number(mQtd.replace(',', '.')) || 1),
-          valor_unitario: Math.max(0, Number(mValor.replace(',', '.')) || 0),
+          valor_unitario: Math.max(0, Number(mValor) || 0),
         })
         .select()
         .single();
@@ -462,7 +597,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       setManualModalOpen(false);
       setMDesc('');
       setMQtd('1');
-      setMValor('');
+      setMValor(0);
       showToast('Item adicionado ao orçamento.');
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
@@ -475,7 +610,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     if (!supabase) return;
     setErrorMsg(null);
     try {
-      const id = await ensureOrcamentoSaved();
+      const { id } = await ensureOrcamentoSaved();
       const { data, error } = await supabase
         .from('orcamento_itens')
         .insert({
@@ -514,19 +649,19 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     }
   };
 
-  const handleSaveSummary = async (nextStatus?: OrcamentoStatus) => {
-    if (!supabase) return;
+  const handleSaveSummary = async (nextStatus?: OrcamentoStatus): Promise<string | null> => {
+    if (!supabase) return orcamentoToken;
     setSaving(true);
     setErrorMsg(null);
     try {
       const st = nextStatus || status;
       if (nextStatus) setStatus(nextStatus);
-      const id = await ensureOrcamentoSaved();
+      const { id, token } = await ensureOrcamentoSaved(st);
       const { error } = await supabase
         .from('orcamentos')
         .update({
           status: st,
-          desconto: Math.max(0, Number(desconto.replace(',', '.')) || 0),
+          desconto: Math.max(0, Number(desconto) || 0),
           validade_dias: Math.max(1, Number(validadeDias) || 7),
           observacoes: serializeObservacoes(generalObs, areaNotes),
         })
@@ -534,36 +669,88 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
         .eq('user_id', userId);
       if (error) throw error;
       await onSaved();
-      showToast('Orçamento salvo com sucesso!');
+      if (!nextStatus) showToast('Orçamento salvo com sucesso!');
+      return token;
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
+      return orcamentoToken;
     } finally {
       setSaving(false);
     }
   };
 
-  const buildCurrentOrcamentoSnapshot = (): Orcamento => ({
+  // Promove status de rascunho para enviado ao gerar/enviar o link
+  const promoteToEnviadoIfDraft = async (): Promise<string | null> => {
+    const nextStatus: OrcamentoStatus = status === 'rascunho' ? 'enviado' : status;
+    const token = await handleSaveSummary(nextStatus);
+    return token;
+  };
+
+  const handleCopyApprovalLink = async () => {
+    setErrorMsg(null);
+    try {
+      const token = await promoteToEnviadoIfDraft();
+      const link = buildApprovalLink(token);
+      if (!link) {
+        setErrorMsg('Salve o orçamento para gerar o link de aprovação.');
+        return;
+      }
+      await navigator.clipboard.writeText(link);
+      showToast('Link de aprovação copiado! Status atualizado para Enviado.');
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    }
+  };
+
+  const handleSendApprovalWhatsApp = async () => {
+    if (!selectedCliente?.telefone) {
+      setErrorMsg('Cadastre o telefone do cliente para enviar pelo WhatsApp.');
+      return;
+    }
+    setErrorMsg(null);
+    const token = await promoteToEnviadoIfDraft();
+    const snapshot = buildCurrentOrcamentoSnapshot(token);
+    const url = buildClientApprovalWhatsAppUrl({
+      cliente: selectedCliente,
+      veiculo: selectedVeiculo,
+      oficina,
+      orcamento: snapshot,
+      items,
+    });
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('WhatsApp aberto com o link de aprovação!');
+  };
+
+  const buildCurrentOrcamentoSnapshot = (tokenOverride?: string | null): Orcamento => ({
     id: orcamentoId || 'novo',
     user_id: userId,
     cliente_id: clienteId,
     veiculo_id: veiculoId,
     status,
-    desconto: Math.max(0, Number(desconto.replace(',', '.')) || 0),
+    desconto: Math.max(0, Number(desconto) || 0),
     validade_dias: Math.max(1, Number(validadeDias) || 7),
     observacoes: serializeObservacoes(generalObs, areaNotes),
     criado_em: initialOrcamento?.criado_em || new Date().toISOString(),
+    token: tokenOverride ?? orcamentoToken,
+    aprovado_em: aprovadoEm,
   });
 
   const handleDownloadPdf = async () => {
     setPdfBusy(true);
     setErrorMsg(null);
     try {
-      await handleSaveSummary();
+      const token = await handleSaveSummary();
       const { blob, fileName } = await generateQuotePdfBlob({
         oficina,
         cliente: selectedCliente,
         veiculo: selectedVeiculo,
-        orcamento: buildCurrentOrcamentoSnapshot(),
+        orcamento: buildCurrentOrcamentoSnapshot(token),
         items,
       });
       triggerBlobDownload(blob, fileName);
@@ -579,12 +766,12 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     setPdfBusy(true);
     setErrorMsg(null);
     try {
-      await handleSaveSummary();
+      const token = await handleSaveSummary();
       const { blob, fileName } = await generateQuotePdfBlob({
         oficina,
         cliente: selectedCliente,
         veiculo: selectedVeiculo,
-        orcamento: buildCurrentOrcamentoSnapshot(),
+        orcamento: buildCurrentOrcamentoSnapshot(token),
         items,
       });
       const file = new File([blob], fileName, { type: 'application/pdf' });
@@ -611,8 +798,8 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     setPdfBusy(true);
     setErrorMsg(null);
     try {
-      await handleSaveSummary();
-      const snapshot = buildCurrentOrcamentoSnapshot();
+      const token = await promoteToEnviadoIfDraft();
+      const snapshot = buildCurrentOrcamentoSnapshot(token);
       const { blob, fileName } = await generateQuotePdfBlob({
         oficina,
         cliente: selectedCliente,
@@ -642,10 +829,49 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     }
   };
 
-  const totals = useMemo(
-    () => calcQuoteTotals(items, Number(desconto.replace(',', '.')) || 0),
-    [items, desconto]
-  );
+  const handleDuplicateCurrent = async () => {
+    if (!orcamentoId) return;
+    setDuplicating(true);
+    setErrorMsg(null);
+    try {
+      await handleSaveSummary();
+      await onDuplicateQuote({
+        ...buildCurrentOrcamentoSnapshot(),
+        clientes: selectedCliente,
+        veiculos: selectedVeiculo,
+        orcamento_itens: items,
+      });
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    } finally {
+      setDuplicating(false);
+    }
+  };
+
+  const totals = useMemo(() => calcQuoteTotals(items, desconto), [items, desconto]);
+  const urgencySubs = useMemo(() => calcUrgencySubtotals(items), [items]);
+
+  const handleDownloadOrderOfServicePdf = async () => {
+    setPdfBusy(true);
+    setErrorMsg(null);
+    try {
+      const token = await handleSaveSummary();
+      const { blob, fileName } = await generateQuotePdfBlob({
+        oficina,
+        cliente: selectedCliente,
+        veiculo: selectedVeiculo,
+        orcamento: buildCurrentOrcamentoSnapshot(token),
+        items,
+        onlyApproved: true,
+      });
+      triggerBlobDownload(blob, fileName.replace('orcamento-', 'ordem-servico-'));
+      showToast('Ordem de Serviço (PDF) gerada e baixada!');
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    } finally {
+      setPdfBusy(false);
+    }
+  };
 
   const clientWhatsAppUrl = useMemo(() => {
     if (!selectedCliente?.telefone) return null;
@@ -656,9 +882,44 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       orcamento: buildCurrentOrcamentoSnapshot(),
       items,
     });
-  }, [selectedCliente, selectedVeiculo, oficina, status, desconto, validadeDias, generalObs, areaNotes, items]);
+  }, [
+    selectedCliente,
+    selectedVeiculo,
+    oficina,
+    status,
+    desconto,
+    validadeDias,
+    generalObs,
+    areaNotes,
+    items,
+    orcamentoToken,
+  ]);
 
   const activeAreaDef = activeArea ? AREA_MAP[activeArea] : null;
+
+  // Lista combinada de defeitos para a área ativa (padrão + personalizados + avulsos já marcados)
+  const activeAreaDefectList = useMemo(() => {
+    if (!activeAreaDef) return [];
+    const customNames = defeitosPersonalizados
+      .filter((d) => d.area === activeAreaDef.id)
+      .map((d) => d.nome);
+    const alreadyChecked = Array.from(defectsByArea[activeAreaDef.id] || []);
+    const merged = new Set<string>([
+      ...activeAreaDef.defeitosComuns,
+      ...customNames,
+      ...alreadyChecked,
+    ]);
+    return Array.from(merged);
+  }, [activeAreaDef, defeitosPersonalizados, defectsByArea]);
+
+  const customNameSet = useMemo(() => {
+    if (!activeAreaDef) return new Set<string>();
+    return new Set(
+      defeitosPersonalizados.filter((d) => d.area === activeAreaDef.id).map((d) => d.nome)
+    );
+  }, [activeAreaDef, defeitosPersonalizados]);
+
+  const approvalLinkPreview = buildApprovalLink(orcamentoToken);
 
   return (
     <div className="space-y-5 pb-8">
@@ -673,15 +934,32 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           <span>Voltar</span>
         </button>
 
-        <div className="min-w-0 text-right">
-          <p className="text-sm font-bold text-white truncate">
-            {selectedVeiculo
-              ? `${formatPlacaDisplay(selectedVeiculo.placa)} · ${selectedVeiculo.modelo}`
-              : 'Novo Orçamento'}
-          </p>
-          <p className="font-mono-num text-xs font-bold text-orange-400">
-            Total: {formatBRL(totals.total)}
-          </p>
+        <div className="flex items-center gap-3 min-w-0">
+          {orcamentoId && (
+            <button
+              type="button"
+              disabled={duplicating}
+              onClick={handleDuplicateCurrent}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#181c23] px-3 text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Copy className="h-3.5 w-3.5 text-orange-400" />
+              <span className="hidden sm:inline">
+                {duplicating ? 'Duplicando...' : 'Duplicar orçamento'}
+              </span>
+              <span className="sm:hidden">Duplicar</span>
+            </button>
+          )}
+
+          <div className="min-w-0 text-right">
+            <p className="text-sm font-bold text-white truncate">
+              {selectedVeiculo
+                ? `${formatPlacaDisplay(selectedVeiculo.placa)} · ${selectedVeiculo.modelo}`
+                : 'Novo Orçamento'}
+            </p>
+            <p className="font-mono-num text-xs font-bold text-orange-400">
+              Total: {formatBRL(totals.total)}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -966,7 +1244,11 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           <CarChecklistSvg
             selectedCounts={selectedCounts}
             notesByArea={areaNotes}
-            onSelectArea={(id) => setActiveArea(id)}
+            onSelectArea={(id) => {
+              setAddingCustomMode('none');
+              setNewDefectName('');
+              setActiveArea(id);
+            }}
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -999,7 +1281,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 setMArea('geral');
                 setMDesc('');
                 setMQtd('1');
-                setMValor('');
+                setMValor(0);
                 setManualModalOpen(true);
               }}
               className="min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl border border-orange-500/50 bg-orange-500/10 px-4 text-sm font-bold text-orange-300 hover:bg-orange-500/20"
@@ -1028,126 +1310,236 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
-              {items.map((item) => {
-                const areaName = AREA_MAP[item.area_do_carro]?.nome || 'Geral';
-                const lineTotal =
-                  (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
+            <div className="space-y-4">
+              {(() => {
+                const defectGroups = groupItemsByDefect(items);
+                const standaloneItems = items.filter(
+                  (it) => !it.defeito || !it.defeito.trim() || it.defeito === 'Serviço padrão'
+                );
 
-                return (
-                  <div
-                    key={item.id}
-                    className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-xs">
-                          <span
-                            className={`font-bold ${
-                              item.tipo === 'peca' ? 'text-orange-400' : 'text-teal-400'
-                            }`}
-                          >
-                            {item.tipo === 'peca' ? 'Peça' : 'Mão de obra'}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-slate-400">{areaName}</span>
-                          {item.defeito && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-slate-400 truncate">{item.defeito}</span>
-                            </>
-                          )}
+                const renderItemInputs = (item: OrcamentoItem) => {
+                  const lineTotal =
+                    (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
+                  const isPeca = item.tipo === 'peca';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-800 bg-[#0f1115] p-3.5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-xs font-bold ${
+                            isPeca ? 'text-orange-400' : 'text-teal-400'
+                          }`}
+                        >
+                          {isPeca
+                            ? 'Peça (informe nome + modelo do carro)'
+                            : 'Mão de obra (serviço executado)'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteItemTarget(item)}
+                          aria-label={isPeca ? 'Remover peça' : 'Remover mão de obra'}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-500/15 hover:text-red-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={item.descricao}
+                        onChange={(e) => updateItemLocal(item.id, { descricao: e.target.value })}
+                        onBlur={(e) => persistItemPatch(item.id, { descricao: e.target.value })}
+                        placeholder={
+                          isPeca
+                            ? 'Ex.: Kit embreagem novo Fiat Argo 1.3'
+                            : 'Ex.: Troca de embreagem'
+                        }
+                        className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base font-semibold text-white focus:border-orange-500 focus:outline-none"
+                      />
+
+                      <div className="grid grid-cols-12 gap-2.5 items-end">
+                        <div className="col-span-3">
+                          <label className="block text-xs text-slate-400 mb-1">Qtd</label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0.5"
+                            value={item.quantidade}
+                            onChange={(e) =>
+                              updateItemLocal(item.id, { quantidade: Number(e.target.value) || 0 })
+                            }
+                            onBlur={(e) =>
+                              persistItemPatch(item.id, {
+                                quantidade: Math.max(0.1, Number(e.target.value) || 1),
+                              })
+                            }
+                            className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="col-span-5">
+                          <label className="block text-xs text-slate-400 mb-1">Valor Unit.</label>
+                          <CurrencyInput
+                            value={Number(item.valor_unitario) || 0}
+                            onChange={(nextVal) =>
+                              updateItemLocal(item.id, { valor_unitario: nextVal })
+                            }
+                            onBlur={(currVal) =>
+                              persistItemPatch(item.id, { valor_unitario: currVal })
+                            }
+                            className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="col-span-4 text-right pb-2.5">
+                          <p className="text-[11px] text-slate-400">Subtotal</p>
+                          <p className="font-mono-num text-base font-bold text-white">
+                            {formatBRL(lineTotal)}
+                          </p>
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setDeleteItemTarget(item)}
-                        aria-label="Excluir item"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-red-500/15 hover:text-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {isPeca && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomSupplierPhone('');
+                            setQuoteSupplierItem(item);
+                          }}
+                          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-bold text-emerald-300 hover:bg-emerald-500/20 active:scale-[0.98] transition"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                          <span>Pedir cotação desta peça no WhatsApp</span>
+                        </button>
+                      )}
                     </div>
+                  );
+                };
 
-                    <input
-                      type="text"
-                      value={item.descricao}
-                      onChange={(e) => updateItemLocal(item.id, { descricao: e.target.value })}
-                      onBlur={(e) => persistItemPatch(item.id, { descricao: e.target.value })}
-                      placeholder="Nome da peça ou descrição do serviço"
-                      className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-base font-semibold text-white focus:border-orange-500 focus:outline-none"
-                    />
+                return (
+                  <>
+                    {defectGroups.map((group) => {
+                      const urgencyInfo = getUrgencyInfo(group.urgencia);
+                      return (
+                        <div
+                          key={group.key}
+                          className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-400">
+                                Defeito identificado · {group.areaName}
+                              </p>
+                              <h4 className="text-base font-bold text-white">{group.defeito}</h4>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAddItemToDefect(group.areaId, group.defeito, 'peca')
+                                }
+                                className="min-h-[36px] rounded-lg border border-orange-500/40 bg-orange-500/10 px-2.5 text-xs font-bold text-orange-300 hover:bg-orange-500/20"
+                              >
+                                + Peça
+                              </button>
+                              {group.maosDeObra.length === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAddItemToDefect(
+                                      group.areaId,
+                                      group.defeito,
+                                      'mao_de_obra'
+                                    )
+                                  }
+                                  className="min-h-[36px] rounded-lg border border-teal-500/40 bg-teal-500/10 px-2.5 text-xs font-bold text-teal-300 hover:bg-teal-500/20"
+                                >
+                                  + Mão de obra
+                                </button>
+                              )}
+                            </div>
+                          </div>
 
-                    <div className="grid grid-cols-12 gap-2.5 items-end">
-                      <div className="col-span-4 sm:col-span-3">
-                        <label className="block text-xs text-slate-400 mb-1">Qtd</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0.5"
-                          value={item.quantidade}
-                          onChange={(e) =>
-                            updateItemLocal(item.id, { quantidade: Number(e.target.value) || 0 })
-                          }
-                          onBlur={(e) =>
-                            persistItemPatch(item.id, {
-                              quantidade: Math.max(0.1, Number(e.target.value) || 1),
-                            })
-                          }
-                          className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
-                        />
-                      </div>
+                          {/* Botões de Urgência */}
+                          <div className="flex items-center gap-2 py-1 flex-wrap">
+                            <span className="text-xs text-slate-400 font-semibold">Urgência:</span>
+                            {(['vermelho', 'amarelo', 'verde'] as const).map((urg) => {
+                              const info = getUrgencyInfo(urg);
+                              const active = group.urgencia === urg;
+                              return (
+                                <button
+                                  key={urg}
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateDefectUrgency(group.areaId, group.defeito, urg)
+                                  }
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                                    active
+                                      ? `${info.bgClass} ${info.colorClass} border ${info.borderClass}`
+                                      : 'bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200'
+                                  }`}
+                                >
+                                  {urg === 'vermelho'
+                                    ? '🔴 Urgente'
+                                    : urg === 'amarelo'
+                                    ? '🟡 Em breve'
+                                    : '🟢 Pode esperar'}
+                                </button>
+                              );
+                            })}
+                          </div>
 
-                      <div className="col-span-4 sm:col-span-4">
-                        <label className="block text-xs text-slate-400 mb-1">Valor Unit. (R$)</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={item.valor_unitario}
-                          onChange={(e) =>
-                            updateItemLocal(item.id, {
-                              valor_unitario: Number(e.target.value) || 0,
-                            })
-                          }
-                          onBlur={(e) =>
-                            persistItemPatch(item.id, {
-                              valor_unitario: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                          className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
-                        />
-                      </div>
+                          {status === 'aprovado' && (
+                            <div className="text-xs font-bold flex items-center gap-2 pt-1 flex-wrap">
+                              {group.items.some((i) => i.decisao === 'aprovado') ? (
+                                <span className="text-emerald-400">✓ Aprovado pelo cliente</span>
+                              ) : (
+                                <span className="text-slate-500">✕ Recusado pelo cliente</span>
+                              )}
+                              {group.urgencia === 'vermelho' &&
+                                group.items.some((i) => i.decisao === 'recusado') && (
+                                  <span className="bg-red-500/20 text-red-300 px-2 py-0.5 rounded border border-red-500/40">
+                                    ⚠️ Cliente recusou item urgente
+                                  </span>
+                                )}
+                            </div>
+                          )}
 
-                      <div className="col-span-4 sm:col-span-5 text-right pb-2.5">
-                        <p className="text-[11px] text-slate-400">Subtotal</p>
-                        <p className="font-mono-num text-base font-bold text-white">
-                          {formatBRL(lineTotal)}
+                          <div className="space-y-2.5">
+                            {group.pecas.map(renderItemInputs)}
+                            {group.maosDeObra.map(renderItemInputs)}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {standaloneItems.length > 0 && (
+                      <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 space-y-3">
+                        <p className="text-xs font-bold text-slate-400">
+                          Itens manuais e serviços padrão
                         </p>
+                        <div className="space-y-2.5">
+                          {standaloneItems.map(renderItemInputs)}
+                        </div>
                       </div>
-                    </div>
-
-                    {item.tipo === 'peca' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomSupplierPhone('');
-                          setQuoteSupplierItem(item);
-                        }}
-                        className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-bold text-emerald-300 hover:bg-emerald-500/20 active:scale-[0.98] transition"
-                      >
-                        <MessageCircle className="h-4 w-4" />
-                        <span>Pedir cotação desta peça no WhatsApp</span>
-                      </button>
                     )}
-                  </div>
+
+                    {items.some((it) => (Number(it.valor_unitario) || 0) <= 0) && (
+                      <p className="text-xs text-slate-400 px-1">
+                        Dica: itens deixados com R$ 0,00 não aparecem na mensagem do cliente —
+                        remova na lixeira ou informe o valor.
+                      </p>
+                    )}
+                  </>
                 );
-              })}
+              })()}
             </div>
           )}
 
-          {/* Barra Resumo Rápido */}
+          {/* Barra Resumo Rápido (recalcula ao digitar) */}
           <div className="rounded-2xl border border-slate-800 bg-[#141820] p-4 flex items-center justify-between gap-4">
             <div className="text-xs text-slate-400 space-y-0.5 font-mono-num">
               <p>Peças: {formatBRL(totals.subtotalPecas)}</p>
@@ -1171,9 +1563,60 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
         </div>
       )}
 
-      {/* PASSO 4: RESUMO, STATUS, PDF E ENVIO */}
+      {/* PASSO 4: RESUMO, LINK DE APROVAÇÃO, PDF E ENVIO */}
       {step === 4 && (
         <div className="space-y-5">
+          {status === 'aprovado' && (
+            <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4">
+              <CheckCircle2 className="h-6 w-6 text-emerald-400 shrink-0" />
+              <div>
+                <p className="text-sm font-bold text-emerald-300">Aprovado pelo cliente</p>
+                <p className="text-xs text-slate-300 font-mono-num">
+                  Data da aprovação: {formatDateTimeBR(aprovadoEm || initialOrcamento?.criado_em)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Link de Aprovação pelo Cliente */}
+          <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-3">
+            <div>
+              <h3 className="text-base font-bold text-white">Link de Aprovação do Cliente</h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                O cliente abre sem precisar de login e aprova com 1 toque. Ao enviar ou copiar, o
+                status muda de rascunho para enviado.
+              </p>
+            </div>
+
+            {approvalLinkPreview && (
+              <p className="rounded-xl border border-slate-800 bg-[#0f1115] px-3.5 py-2.5 text-xs font-mono-num text-slate-300 break-all">
+                {approvalLinkPreview}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleCopyApprovalLink}
+                className="min-h-[50px] inline-flex items-center justify-center gap-2 rounded-xl border border-orange-500/50 bg-orange-500/15 px-4 text-sm font-bold text-orange-300 hover:bg-orange-500/25 active:scale-[0.98] transition"
+              >
+                <Link2 className="h-4 w-4" />
+                <span>Copiar link de aprovação</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSendApprovalWhatsApp}
+                className="min-h-[50px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-500 active:scale-[0.98] transition"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Enviar link pelo WhatsApp</span>
+              </button>
+            </div>
+          </div>
+
           {/* Status */}
           <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-3">
             <h3 className="text-base font-bold text-white">Status do Orçamento</h3>
@@ -1200,14 +1643,11 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                  Desconto (R$)
+                  Desconto
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                <CurrencyInput
                   value={desconto}
-                  onChange={(e) => setDesconto(e.target.value)}
+                  onChange={setDesconto}
                   className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
                 />
               </div>
@@ -1248,9 +1688,21 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </button>
           </div>
 
-          {/* Card de Totais */}
+          {/* Card de Totais com Urgência */}
           <div className="rounded-2xl border border-orange-500/30 bg-[#181c23] p-5 space-y-2.5">
-            <div className="flex justify-between text-sm text-slate-300">
+            <div className="flex justify-between text-sm text-red-400 font-bold">
+              <span>🔴 Urgentes (Segurança):</span>
+              <span className="font-mono-num">{formatBRL(urgencySubs.urgente)}</span>
+            </div>
+            <div className="flex justify-between text-sm text-amber-300">
+              <span>🟡 Resolver em breve:</span>
+              <span className="font-mono-num">{formatBRL(urgencySubs.emBreve)}</span>
+            </div>
+            <div className="flex justify-between text-sm text-emerald-300">
+              <span>🟢 Pode esperar:</span>
+              <span className="font-mono-num">{formatBRL(urgencySubs.podeEsperar)}</span>
+            </div>
+            <div className="border-t border-slate-700 pt-2 flex justify-between text-sm text-slate-300">
               <span>Subtotal Peças</span>
               <span className="font-mono-num font-semibold">{formatBRL(totals.subtotalPecas)}</span>
             </div>
@@ -1273,6 +1725,18 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
               </span>
             </div>
           </div>
+
+          {status === 'aprovado' && (
+            <button
+              type="button"
+              disabled={pdfBusy}
+              onClick={handleDownloadOrderOfServicePdf}
+              className="w-full min-h-[56px] inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-base font-bold text-white hover:bg-emerald-500 active:scale-[0.98] transition disabled:opacity-50 mb-3"
+            >
+              <FileText className="h-5 w-5" />
+              <span>{pdfBusy ? 'Gerando OS...' : 'Gerar Ordem de Serviço (PDF — Aprovados)'}</span>
+            </button>
+          )}
 
           {/* Botões de PDF e Envio */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1303,10 +1767,15 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 href={clientWhatsAppUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (status === 'rascunho') {
+                    handleSaveSummary('enviado');
+                  }
+                }}
                 className="min-h-[56px] inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-base font-bold text-white hover:bg-emerald-500 active:scale-[0.98] transition"
               >
                 <MessageCircle className="h-5 w-5" />
-                <span>Enviar por WhatsApp</span>
+                <span>Resumo no WhatsApp</span>
               </a>
             ) : (
               <div className="min-h-[56px] flex items-center justify-center rounded-2xl border border-slate-800 bg-[#141820] px-4 text-xs text-slate-400 text-center">
@@ -1353,8 +1822,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
-              {activeAreaDef.defeitosComuns.map((defeito) => {
+              {activeAreaDefectList.map((defeito) => {
                 const checked = defectsByArea[activeAreaDef.id]?.has(defeito) || false;
+                const isCustom = customNameSet.has(defeito);
+
                 return (
                   <button
                     key={defeito}
@@ -1366,7 +1837,14 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                         : 'border-slate-800 bg-[#0f1115] text-slate-200 hover:border-slate-700'
                     }`}
                   >
-                    <span className="text-sm sm:text-base font-medium">{defeito}</span>
+                    <div className="min-w-0">
+                      <span className="text-sm sm:text-base font-medium block">{defeito}</span>
+                      {isCustom && (
+                        <span className="text-[11px] text-orange-400 font-semibold">
+                          Personalizado
+                        </span>
+                      )}
+                    </div>
                     <div
                       className={`h-7 w-7 shrink-0 rounded-lg border flex items-center justify-center ${
                         checked
@@ -1379,6 +1857,78 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                   </button>
                 );
               })}
+
+              {/* Botões para adicionar defeito permanente ou de uso único */}
+              {addingCustomMode === 'none' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewDefectName('');
+                      setAddingCustomMode('save');
+                    }}
+                    className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-orange-500/50 bg-orange-500/10 px-3 text-xs sm:text-sm font-bold text-orange-300 hover:bg-orange-500/20"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>+ Adicionar defeito</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewDefectName('');
+                      setAddingCustomMode('once');
+                    }}
+                    className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-[#0f1115] px-3 text-xs sm:text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <Plus className="h-4 w-4 text-slate-400" />
+                    <span>Outro (descrever)</span>
+                  </button>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleCreateCustomOrOneOffDefect}
+                  className="rounded-xl border border-orange-500/40 bg-[#0f1115] p-3.5 space-y-2.5 mt-2"
+                >
+                  <p className="text-xs font-bold text-orange-400">
+                    {addingCustomMode === 'save'
+                      ? 'Novo defeito (salva na sua lista para próximos orçamentos)'
+                      : 'Outro defeito (uso único só neste orçamento)'}
+                  </p>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={newDefectName}
+                    onChange={(e) => setNewDefectName(e.target.value)}
+                    placeholder="Descreva o defeito..."
+                    className="w-full min-h-[46px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-sm text-white focus:border-orange-500 focus:outline-none"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCustomMode('none');
+                        setNewDefectName('');
+                      }}
+                      className="min-h-[42px] px-4 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={addingDefectBusy}
+                      className="flex-1 min-h-[42px] rounded-xl bg-orange-500 text-xs font-bold text-slate-950 hover:bg-orange-400 disabled:opacity-50"
+                    >
+                      {addingDefectBusy
+                        ? 'Adicionando...'
+                        : addingCustomMode === 'save'
+                        ? 'Salvar e marcar'
+                        : 'Adicionar só neste'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="pt-3">
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
@@ -1506,15 +2056,11 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                    Valor Unit. (R$)
+                    Valor Unit.
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <CurrencyInput
                     value={mValor}
-                    onChange={(e) => setMValor(e.target.value)}
-                    placeholder="0.00"
+                    onChange={setMValor}
                     className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
                   />
                 </div>
