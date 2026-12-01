@@ -11,12 +11,14 @@ import {
   Car,
   CheckCircle2,
   CheckSquare,
+  Info,
+  MinusSquare,
   ShieldCheck,
   Square,
   User,
   Wrench,
 } from 'lucide-react';
-import { AREA_MAP, getStatusInfo } from '../data/checklistData';
+import { getStatusInfo } from '../data/checklistData';
 import {
   calcQuoteTotals,
   formatBRL,
@@ -26,7 +28,6 @@ import {
   formatPlacaDisplay,
   getUrgencyInfo,
   groupItemsByDefect,
-  DefectGroup,
 } from '../lib/formatters';
 import { formatSupabaseError, isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Cliente, Oficina, Orcamento, OrcamentoItem, Veiculo } from '../types';
@@ -72,12 +73,16 @@ function normalizeRpcResponse(raw: unknown): PublicPayload | null {
   };
 }
 
+function calcItemTotal(item: OrcamentoItem): number {
+  return (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
+}
+
 export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = ({ token }) => {
   const [loading, setLoading] = useState(true);
   const [payload, setPayload] = useState<PublicPayload | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(new Set());
+  const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [redWarningModalOpen, setRedWarningModalOpen] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -103,9 +108,7 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
           setErrorMsg('Orçamento não encontrado ou link inválido.');
         } else {
           setPayload(parsed);
-          // Selecionar todos os grupos por padrão
-          const groups = groupItemsByDefect(parsed.itens);
-          setSelectedGroupKeys(new Set(groups.map((g) => g.key)));
+          setSelectedItemIds(new Set(parsed.itens.map((it) => it.id)));
         }
       } catch (err) {
         setErrorMsg(formatSupabaseError(err));
@@ -129,47 +132,101 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
 
   const totalOriginal = totals.subtotalPecas + totals.subtotalMaoDeObra;
 
-  const subtotalApproved = useMemo(() => {
-    return defectGroups
-      .filter((g) => selectedGroupKeys.has(g.key))
-      .reduce((acc, g) => acc + g.subtotalGroup, 0);
-  }, [defectGroups, selectedGroupKeys]);
+  const isApproved = payload?.orcamento.status === 'aprovado';
+  const canApprove =
+    payload?.orcamento.status === 'rascunho' || payload?.orcamento.status === 'enviado';
+  const isReadOnly = Boolean(payload && !canApprove);
+
+  // Em modo leitura (já aprovado), considera itens com decisao === 'aprovado'
+  const effectiveSelectedIds = useMemo(() => {
+    if (!payload) return new Set<string>();
+    if (isApproved) {
+      return new Set(payload.itens.filter((i) => i.decisao === 'aprovado').map((i) => i.id));
+    }
+    return selectedItemIds;
+  }, [payload, isApproved, selectedItemIds]);
+
+  const subtotalSelected = useMemo(() => {
+    if (!payload) return 0;
+    return payload.itens
+      .filter((it) => effectiveSelectedIds.has(it.id))
+      .reduce((acc, it) => acc + calcItemTotal(it), 0);
+  }, [payload, effectiveSelectedIds]);
+
+  const quoteDiscount = Number(payload?.orcamento.desconto) || 0;
 
   const proportionalDiscount = useMemo(() => {
-    if (totalOriginal <= 0) return 0;
-    const proportion = Math.min(1, subtotalApproved / totalOriginal);
-    return Math.round((payload?.orcamento.desconto || 0) * proportion * 100) / 100;
-  }, [totalOriginal, subtotalApproved, payload]);
+    if (quoteDiscount <= 0 || totalOriginal <= 0) return 0;
+    const proportion = Math.min(1, subtotalSelected / totalOriginal);
+    return Math.round(quoteDiscount * proportion * 100) / 100;
+  }, [quoteDiscount, totalOriginal, subtotalSelected]);
 
-  const finalApprovedTotal = Math.max(0, subtotalApproved - proportionalDiscount);
+  const finalApprovedTotal = Math.max(0, subtotalSelected - proportionalDiscount);
 
-  const handleToggleGroup = (key: string) => {
-    setSelectedGroupKeys((prev) => {
+  // Verifica se algum grupo tem apenas parte do serviço (só peça ou só mão de obra)
+  const partialServiceGroupKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const group of defectGroups) {
+      if (group.pecas.length > 0 && group.maosDeObra.length > 0) {
+        const selectedPecas = group.pecas.filter((i) => effectiveSelectedIds.has(i.id)).length;
+        const selectedMo = group.maosDeObra.filter((i) => effectiveSelectedIds.has(i.id)).length;
+        if ((selectedPecas > 0 && selectedMo === 0) || (selectedMo > 0 && selectedPecas === 0)) {
+          keys.add(group.key);
+        }
+      }
+    }
+    return keys;
+  }, [defectGroups, effectiveSelectedIds]);
+
+  const hasAnyPartialService = partialServiceGroupKeys.size > 0;
+
+  const handleToggleItem = (itemId: string) => {
+    if (!canApprove) return;
+    setSelectedItemIds((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
+      if (next.has(itemId)) {
+        next.delete(itemId);
       } else {
-        next.add(key);
+        next.add(itemId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleGroup = (groupItemIds: string[]) => {
+    if (!canApprove) return;
+    setSelectedItemIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = groupItemIds.every((id) => next.has(id));
+      if (allSelected) {
+        groupItemIds.forEach((id) => next.delete(id));
+      } else {
+        groupItemIds.forEach((id) => next.add(id));
       }
       return next;
     });
   };
 
   const handleCheckAll = () => {
-    setSelectedGroupKeys(new Set(defectGroups.map((g) => g.key)));
+    if (!payload || !canApprove) return;
+    setSelectedItemIds(new Set(payload.itens.map((i) => i.id)));
   };
 
   const handleUncheckAll = () => {
-    setSelectedGroupKeys(new Set());
+    if (!canApprove) return;
+    setSelectedItemIds(new Set());
   };
 
   const handleAttemptApprove = () => {
-    // Verificar se algum grupo vermelho foi desmarcado
-    const hasUncheckedRed = defectGroups.some(
-      (g) => g.urgencia === 'vermelho' && !selectedGroupKeys.has(g.key)
+    if (selectedItemIds.size === 0) return;
+
+    // Verificar se qualquer linha de um defeito vermelho ficou desmarcada
+    const hasUncheckedRedLine = defectGroups.some(
+      (g) =>
+        g.urgencia === 'vermelho' && g.items.some((item) => !selectedItemIds.has(item.id))
     );
 
-    if (hasUncheckedRed) {
+    if (hasUncheckedRedLine) {
       setRedWarningModalOpen(true);
     } else {
       setConfirmModalOpen(true);
@@ -182,10 +239,7 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
     setApprovalWarningMsg(null);
     setErrorMsg(null);
     try {
-      // Todos os IDs de itens (peças e mão de obra) dos grupos selecionados
-      const p_itens = defectGroups
-        .filter((g) => selectedGroupKeys.has(g.key))
-        .flatMap((g) => g.items.map((i) => i.id));
+      const p_itens = Array.from(selectedItemIds);
 
       const { data, error } = await supabase.rpc('aprovar_itens', {
         p_token: token,
@@ -194,12 +248,12 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
       if (error) throw error;
 
       if (data === true) {
-        setApprovalSuccessMsg('Orçamento aprovado, obrigado!');
-        // Atualizar itens locais com decisao = aprovado/recusado
-        const updatedItems = payload.itens.map((it) => {
-          const isSelected = p_itens.includes(it.id);
-          return { ...it, decisao: (isSelected ? 'aprovado' : 'recusado') as ('aprovado' | 'recusado') };
-        });
+        setApprovalSuccessMsg('Aprovado, obrigado!');
+        const selectedSet = new Set(p_itens);
+        const updatedItems = payload.itens.map((it) => ({
+          ...it,
+          decisao: (selectedSet.has(it.id) ? 'aprovado' : 'recusado') as 'aprovado' | 'recusado',
+        }));
 
         setPayload({
           ...payload,
@@ -250,11 +304,12 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
   }
 
   const { orcamento, oficina, cliente, veiculo } = payload;
-  const isApproved = orcamento.status === 'aprovado';
   const statusInfo = getStatusInfo(orcamento.status);
+  const approvedList = payload.itens.filter((i) => i.decisao === 'aprovado');
+  const refusedList = payload.itens.filter((i) => i.decisao !== 'aprovado');
 
   return (
-    <div className="min-h-dvh bg-[#0f1115] text-slate-100 py-6 px-4">
+    <div className="min-h-dvh bg-[#0f1115] text-slate-100 py-6 px-4 pb-12">
       <div className="mx-auto w-full max-w-2xl space-y-5">
         {/* Cabeçalho da Oficina */}
         <header className="rounded-2xl border border-slate-800 bg-[#181c23] p-5 flex items-center gap-4">
@@ -276,7 +331,9 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
               {oficina?.nome || 'Oficina Mecânica'}
             </h1>
             <div className="mt-1 space-y-0.5 text-xs text-slate-400">
-              {oficina?.cnpj_cpf && <p>CPF/CNPJ: {oficina.cnpj_cpf}</p>}
+              {(oficina?.documento || oficina?.cnpj_cpf) && (
+                <p>CPF/CNPJ: {oficina.documento || oficina.cnpj_cpf}</p>
+              )}
               {(oficina?.telefone || oficina?.email) && (
                 <p>{[oficina.telefone, oficina.email].filter(Boolean).join(' · ')}</p>
               )}
@@ -285,15 +342,27 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
           </div>
         </header>
 
-        {/* Mensagem pós-aprovação */}
+        {/* Mensagem pós-aprovação com resumo */}
         {approvalSuccessMsg && (
-          <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/50 bg-emerald-500/15 p-4 text-emerald-200">
-            <CheckCircle2 className="h-6 w-6 text-emerald-400 shrink-0" />
-            <div>
-              <p className="text-base font-bold text-white">{approvalSuccessMsg}</p>
-              <p className="text-xs text-emerald-200/90">
-                A oficina já foi notificada da sua aprovação.
+          <div className="rounded-2xl border border-emerald-500/50 bg-emerald-500/15 p-4 text-emerald-100 space-y-2">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-6 w-6 text-emerald-400 shrink-0" />
+              <div>
+                <p className="text-base font-bold text-white">{approvalSuccessMsg}</p>
+                <p className="text-xs text-emerald-200/90">
+                  A oficina já foi notificada da sua escolha.
+                </p>
+              </div>
+            </div>
+            <div className="border-t border-emerald-500/30 pt-2 text-xs space-y-1">
+              <p className="font-semibold text-emerald-200">
+                Aprovados: {approvedList.length} item(ns) · Total {formatBRL(finalApprovedTotal)}
               </p>
+              {refusedList.length > 0 && (
+                <p className="text-slate-300">
+                  Ficaram de fora: {refusedList.length} item(ns) não selecionado(s)
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -309,11 +378,19 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
           <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4">
             <ShieldCheck className="h-6 w-6 text-emerald-400 shrink-0" />
             <div>
-              <p className="text-sm font-bold text-emerald-300">Orçamento aprovado pelo cliente</p>
+              <p className="text-sm font-bold text-emerald-300">
+                Orçamento aprovado pelo cliente (somente leitura)
+              </p>
               <p className="text-xs text-slate-300 font-mono-num">
                 Aprovado em {formatDateTimeBR(orcamento.aprovado_em || orcamento.criado_em)}
               </p>
             </div>
+          </div>
+        )}
+
+        {!isApproved && !canApprove && (
+          <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 text-center text-sm text-slate-300">
+            Status atual deste orçamento: <strong>{statusInfo.label}</strong>.
           </div>
         )}
 
@@ -350,24 +427,25 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
         </div>
 
         {/* Instruções para o cliente */}
-        {!isApproved && (
+        {canApprove && (
           <div className="rounded-2xl border border-orange-500/30 bg-orange-500/10 p-4 text-sm text-orange-200">
             <p className="font-bold">Aprovação por item</p>
             <p className="mt-0.5 text-xs text-orange-200/90">
-              Selecione os serviços e peças que deseja aprovar. Os itens marcados em vermelho são recomendados com prioridade por questões de segurança.
+              Toque em cada peça ou mão de obra para marcar ou desmarcar o que deseja aprovar. Os
+              itens em vermelho são recomendados com prioridade por segurança.
             </p>
             <div className="mt-3 flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleCheckAll}
-                className="rounded-lg bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-300 hover:bg-orange-500/30"
+                className="min-h-[44px] rounded-xl bg-orange-500/20 px-4 text-xs font-semibold text-orange-300 hover:bg-orange-500/30 transition"
               >
                 Marcar todos
               </button>
               <button
                 type="button"
                 onClick={handleUncheckAll}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+                className="min-h-[44px] rounded-xl bg-slate-800 px-4 text-xs font-semibold text-slate-300 hover:bg-slate-700 transition"
               >
                 Desmarcar todos
               </button>
@@ -375,23 +453,142 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
           </div>
         )}
 
-        {/* Lista de Grupos de Defeitos com Peças e Mão de Obra */}
+        {/* Lista de Grupos de Defeitos com Seleção por Linha */}
         <div className="space-y-3">
           <h2 className="text-sm font-bold text-slate-300 px-1">
-            Itens do Orçamento ({defectGroups.length} grupos)
+            Itens do Orçamento ({payload.itens.length} itens em {defectGroups.length} grupos)
           </h2>
 
           {defectGroups.map((group) => {
             const urgencyInfo = getUrgencyInfo(group.urgencia);
-            const isSelected = selectedGroupKeys.has(group.key);
+            const groupIds = group.items.map((i) => i.id);
+            const selectedInGroup = group.items.filter((i) => effectiveSelectedIds.has(i.id));
+            const allSelected = groupIds.length > 0 && selectedInGroup.length === groupIds.length;
+            const noneSelected = selectedInGroup.length === 0;
+            const isPartialGroup = !allSelected && !noneSelected;
+
+            const selectedGroupSubtotal = selectedInGroup.reduce(
+              (acc, it) => acc + calcItemTotal(it),
+              0
+            );
+            const isPartialService = partialServiceGroupKeys.has(group.key);
+
+            const renderSelectableRow = (item: OrcamentoItem, isPeca: boolean) => {
+              const isSelected = effectiveSelectedIds.has(item.id);
+              const lineTotal = calcItemTotal(item);
+
+              if (isReadOnly) {
+                const isItemApproved = item.decisao === 'aprovado';
+                return (
+                  <div
+                    key={item.id}
+                    className={`min-h-[48px] flex items-center justify-between gap-3 px-4 py-3 transition ${
+                      isItemApproved ? '' : 'opacity-50'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <span
+                        className={`mt-1 h-2.5 w-2.5 rounded-full shrink-0 ${
+                          isItemApproved ? 'bg-emerald-500' : 'bg-slate-600'
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-[11px] font-bold uppercase tracking-wide ${
+                              isPeca ? 'text-orange-400' : 'text-teal-400'
+                            }`}
+                          >
+                            {isPeca ? 'Peça' : 'Mão de obra'}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                              isItemApproved
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {isItemApproved ? 'Aprovado' : 'Não aprovado'}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-100 font-medium mt-0.5">
+                          {isPeca ? `${item.quantidade}x ${item.descricao}` : item.descricao}
+                        </p>
+                        {isPeca && Number(item.quantidade) !== 1 && (
+                          <p className="text-xs text-slate-400 font-mono-num">
+                            {item.quantidade}x {formatBRL(item.valor_unitario)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <span
+                      className={`font-mono-num text-sm font-semibold shrink-0 ${
+                        isItemApproved ? 'text-white' : 'text-slate-500 line-through'
+                      }`}
+                    >
+                      {formatBRL(lineTotal)}
+                    </span>
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleToggleItem(item.id)}
+                  className={`w-full min-h-[52px] text-left flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-800/30 active:bg-slate-800/50 transition ${
+                    isSelected ? '' : 'opacity-50'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <span className="mt-0.5 shrink-0" aria-hidden="true">
+                      {isSelected ? (
+                        <CheckSquare className="h-5 w-5 text-orange-500" />
+                      ) : (
+                        <Square className="h-5 w-5 text-slate-500" />
+                      )}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={`block text-[11px] font-bold uppercase tracking-wide ${
+                          isPeca ? 'text-orange-400' : 'text-teal-400'
+                        }`}
+                      >
+                        {isPeca ? 'Peça' : 'Mão de obra'}
+                      </span>
+                      <p className="text-sm text-slate-100 font-medium">
+                        {isPeca ? `${item.quantidade}x ${item.descricao}` : item.descricao}
+                      </p>
+                      {isPeca && Number(item.quantidade) !== 1 && (
+                        <p className="text-xs text-slate-400 font-mono-num">
+                          {item.quantidade}x {formatBRL(item.valor_unitario)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <span
+                    className={`font-mono-num text-sm font-semibold shrink-0 ${
+                      isSelected ? 'text-white' : 'text-slate-500 line-through'
+                    }`}
+                  >
+                    {formatBRL(lineTotal)}
+                  </span>
+                </button>
+              );
+            };
 
             return (
               <div
                 key={group.key}
                 className={`rounded-2xl border transition overflow-hidden bg-[#181c23] ${
-                  isSelected ? 'border-slate-700' : 'border-slate-800 opacity-70'
+                  noneSelected ? 'border-slate-800 opacity-75' : 'border-slate-700'
                 }`}
               >
+                {/* Cabeçalho do Defeito (selecionar tudo do grupo) */}
                 <div
                   className={`flex items-center justify-between gap-3 px-4 py-3 border-b ${
                     group.urgencia === 'vermelho'
@@ -401,16 +598,18 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
                       : 'bg-amber-500/10 border-amber-500/30'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {!isApproved ? (
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {!isReadOnly ? (
                       <button
                         type="button"
-                        onClick={() => handleToggleGroup(group.key)}
-                        className="text-orange-400 focus:outline-none shrink-0"
-                        aria-label="Selecionar grupo"
+                        onClick={() => handleToggleGroup(groupIds)}
+                        className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-xl text-orange-400 hover:bg-white/5 focus:outline-none shrink-0"
+                        aria-label={`Selecionar tudo de ${group.defeito}`}
                       >
-                        {isSelected ? (
+                        {allSelected ? (
                           <CheckSquare className="h-5 w-5 text-orange-500" />
+                        ) : isPartialGroup ? (
+                          <MinusSquare className="h-5 w-5 text-orange-400" />
                         ) : (
                           <Square className="h-5 w-5 text-slate-500" />
                         )}
@@ -418,9 +617,7 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
                     ) : (
                       <span
                         className={`h-3 w-3 rounded-full shrink-0 ${
-                          group.items.some((i) => i.decisao === 'aprovado')
-                            ? 'bg-emerald-500'
-                            : 'bg-slate-600'
+                          !noneSelected ? 'bg-emerald-500' : 'bg-slate-600'
                         }`}
                       />
                     )}
@@ -431,20 +628,26 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
                           {group.areaName}
                         </span>
                         <span
-                          className={`text-xs font-bold px-2 py-0.5 rounded-full ${urgencyInfo.bgClass} ${urgencyInfo.colorClass}`}
+                          className={`text-xs font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 ${urgencyInfo.bgClass} ${urgencyInfo.colorClass}`}
                         >
+                          <span className={`h-2 w-2 rounded-full ${urgencyInfo.dotClass}`} />
                           {urgencyInfo.label}
                         </span>
                       </div>
-                      <h3 className="text-base font-bold text-white truncate">
-                        {group.defeito}
-                      </h3>
+                      <h3 className="text-base font-bold text-white truncate">{group.defeito}</h3>
                     </div>
                   </div>
 
-                  <span className="font-mono-num text-base font-bold text-orange-400 shrink-0">
-                    {formatBRL(group.subtotalGroup)}
-                  </span>
+                  <div className="text-right shrink-0">
+                    <span className="font-mono-num text-base font-bold text-orange-400 block">
+                      {formatBRL(selectedGroupSubtotal)}
+                    </span>
+                    {selectedGroupSubtotal < group.subtotalGroup && (
+                      <span className="font-mono-num text-xs text-slate-500 line-through block">
+                        {formatBRL(group.subtotalGroup)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {group.urgencia === 'vermelho' && (
@@ -454,55 +657,19 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
                   </div>
                 )}
 
-                {/* Itens do grupo (Peças e Mão de Obra) */}
-                <div className="p-4 space-y-2.5 divide-y divide-slate-800/80">
-                  {group.pecas.length > 0 && (
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-bold text-orange-400">Peças:</p>
-                      {group.pecas.map((item) => {
-                        const lineTotal =
-                          (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
-                        return (
-                          <div key={item.id} className="flex justify-between items-start gap-2 text-sm">
-                            <span className="text-slate-200">
-                              • {item.quantidade}x {item.descricao}
-                            </span>
-                            <span className="font-mono-num font-semibold text-white shrink-0">
-                              {formatBRL(lineTotal)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                {!isReadOnly && isPartialService && (
+                  <div className="px-4 py-2 bg-sky-500/10 border-b border-sky-500/20 flex items-center gap-2 text-xs text-sky-200 font-medium">
+                    <Info className="h-4 w-4 text-sky-400 shrink-0" />
+                    <span>
+                      Você escolheu aprovar apenas parte deste serviço (peça ou mão de obra).
+                    </span>
+                  </div>
+                )}
 
-                  {group.maosDeObra.length > 0 && (
-                    <div className="pt-2 space-y-1.5">
-                      <p className="text-xs font-bold text-teal-400">Mão de obra:</p>
-                      {group.maosDeObra.map((item) => {
-                        const lineTotal =
-                          (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
-                        return (
-                          <div key={item.id} className="flex justify-between items-start gap-2 text-sm">
-                            <span className="text-slate-200">• {item.descricao}</span>
-                            <span className="font-mono-num font-semibold text-white shrink-0">
-                              {formatBRL(lineTotal)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {isApproved && (
-                    <div className="pt-2 flex items-center gap-1.5 text-xs font-semibold">
-                      {group.items.some((i) => i.decisao === 'aprovado') ? (
-                        <span className="text-emerald-400">✓ Aprovado pelo cliente</span>
-                      ) : (
-                        <span className="text-slate-500">✕ Não aprovado</span>
-                      )}
-                    </div>
-                  )}
+                {/* Linhas do grupo (Peças e Mão de Obra com seleção individual) */}
+                <div className="divide-y divide-slate-800/80">
+                  {group.pecas.map((item) => renderSelectableRow(item, true))}
+                  {group.maosDeObra.map((item) => renderSelectableRow(item, false))}
                 </div>
               </div>
             );
@@ -522,21 +689,25 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
         {/* Totais e Resumo da Seleção */}
         <section className="rounded-2xl border border-orange-500/30 bg-[#181c23] p-5 space-y-2.5">
           <div className="flex justify-between text-sm text-slate-300">
-            <span>Subtotal Total do Orçamento</span>
+            <span>Subtotal total do orçamento</span>
             <span className="font-mono-num font-semibold">{formatBRL(totalOriginal)}</span>
           </div>
           <div className="flex justify-between text-sm text-emerald-400 font-semibold">
-            <span>Subtotal Selecionado para Aprovação</span>
-            <span className="font-mono-num">{formatBRL(subtotalApproved)}</span>
+            <span>
+              {isReadOnly ? 'Subtotal aprovado' : 'Subtotal selecionado para aprovação'}
+            </span>
+            <span className="font-mono-num">{formatBRL(subtotalSelected)}</span>
           </div>
-          {proportionalDiscount > 0 && (
+          {quoteDiscount > 0 && (
             <div className="flex justify-between text-sm text-red-400">
-              <span>Desconto Proporcional</span>
-              <span className="font-mono-num font-semibold">- {formatBRL(proportionalDiscount)}</span>
+              <span>Desconto proporcional</span>
+              <span className="font-mono-num font-semibold">
+                - {formatBRL(proportionalDiscount)}
+              </span>
             </div>
           )}
           <div className="border-t border-slate-700 pt-3 flex justify-between items-baseline">
-            <span className="text-base font-bold text-white">Total Final Aprovado</span>
+            <span className="text-base font-bold text-white">Total final aprovado</span>
             <span className="font-mono-num text-2xl font-bold text-orange-400">
               {formatBRL(finalApprovedTotal)}
             </span>
@@ -547,12 +718,12 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
         </section>
 
         {/* Botão Grande Aprovar Selecionados */}
-        {!isApproved && (
+        {canApprove && (
           <button
             type="button"
-            disabled={selectedGroupKeys.size === 0}
+            disabled={selectedItemIds.size === 0}
             onClick={handleAttemptApprove}
-            className="w-full min-h-[58px] rounded-2xl bg-orange-500 text-lg font-bold text-slate-950 shadow-lg shadow-orange-500/20 hover:bg-orange-400 active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full min-h-[58px] rounded-2xl bg-orange-500 text-lg font-bold text-slate-950 shadow-lg shadow-orange-500/20 hover:bg-orange-400 active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <CheckCircle2 className="h-6 w-6" />
             <span>Aprovar selecionados ({formatBRL(finalApprovedTotal)})</span>
@@ -572,15 +743,23 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-400">
                 <CheckCircle2 className="h-6 w-6" />
               </div>
-              <div>
+              <div className="space-y-2">
                 <h3 className="text-lg font-bold text-white">Confirmar aprovação?</h3>
-                <p className="mt-1 text-sm text-slate-300">
-                  Você está aprovando {selectedGroupKeys.size} grupo(s) no valor total de{' '}
+                <p className="text-sm text-slate-300">
+                  Você está aprovando {selectedItemIds.size} item(ns) no valor final de{' '}
                   <strong className="text-orange-400 font-mono-num">
                     {formatBRL(finalApprovedTotal)}
                   </strong>
                   . Deseja prosseguir?
                 </p>
+                {hasAnyPartialService && (
+                  <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-200 flex items-start gap-2">
+                    <Info className="h-4 w-4 text-sky-400 shrink-0 mt-0.5" />
+                    <span>
+                      Você escolheu aprovar apenas parte deste serviço (peça ou mão de obra).
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -621,7 +800,7 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
               <div>
                 <h3 className="text-lg font-bold text-white">Atenção: Itens urgentes</h3>
                 <p className="mt-1 text-sm text-slate-300">
-                  Você está deixando de aprovar itens urgentes de segurança. Deseja continuar mesmo assim?
+                  Você está deixando de aprovar itens urgentes de segurança. Deseja continuar?
                 </p>
               </div>
             </div>

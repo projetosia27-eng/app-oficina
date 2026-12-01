@@ -1321,22 +1321,46 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                   const lineTotal =
                     (Number(item.quantidade) || 0) * (Number(item.valor_unitario) || 0);
                   const isPeca = item.tipo === 'peca';
+                  const decisao = item.decisao || 'pendente';
 
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-slate-800 bg-[#0f1115] p-3.5 space-y-3"
+                      className={`rounded-xl border p-3.5 space-y-3 ${
+                        decisao === 'aprovado'
+                          ? 'border-emerald-500/35 bg-[#0f1115]'
+                          : decisao === 'recusado'
+                          ? 'border-red-500/25 bg-[#0f1115]/70'
+                          : 'border-slate-800 bg-[#0f1115]'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-xs font-bold ${
-                            isPeca ? 'text-orange-400' : 'text-teal-400'
-                          }`}
-                        >
-                          {isPeca
-                            ? 'Peça (informe nome + modelo do carro)'
-                            : 'Mão de obra (serviço executado)'}
-                        </span>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-xs font-bold ${
+                              isPeca ? 'text-orange-400' : 'text-teal-400'
+                            }`}
+                          >
+                            {isPeca
+                              ? 'Peça (informe nome + modelo do carro)'
+                              : 'Mão de obra (serviço executado)'}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                              decisao === 'aprovado'
+                                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                : decisao === 'recusado'
+                                ? 'bg-red-500/15 text-red-400 border border-red-500/30'
+                                : 'bg-slate-800 text-slate-300 border border-slate-700'
+                            }`}
+                          >
+                            {decisao === 'aprovado'
+                              ? 'Aprovado'
+                              : decisao === 'recusado'
+                              ? 'Recusado'
+                              : 'Pendente'}
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => setDeleteItemTarget(item)}
@@ -1492,21 +1516,51 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                             })}
                           </div>
 
-                          {status === 'aprovado' && (
-                            <div className="text-xs font-bold flex items-center gap-2 pt-1 flex-wrap">
-                              {group.items.some((i) => i.decisao === 'aprovado') ? (
-                                <span className="text-emerald-400">✓ Aprovado pelo cliente</span>
-                              ) : (
-                                <span className="text-slate-500">✕ Recusado pelo cliente</span>
-                              )}
-                              {group.urgencia === 'vermelho' &&
-                                group.items.some((i) => i.decisao === 'recusado') && (
-                                  <span className="bg-red-500/20 text-red-300 px-2 py-0.5 rounded border border-red-500/40">
-                                    ⚠️ Cliente recusou item urgente
-                                  </span>
-                                )}
-                            </div>
-                          )}
+                          {(() => {
+                            const approvedInGroup = group.items.filter(
+                              (i) => i.decisao === 'aprovado'
+                            ).length;
+                            const refusedInGroup = group.items.filter(
+                              (i) => i.decisao === 'recusado'
+                            ).length;
+                            const hasAnyDecision = approvedInGroup > 0 || refusedInGroup > 0;
+                            const isPartialApproval =
+                              approvedInGroup > 0 && approvedInGroup < group.items.length;
+
+                            if (!hasAnyDecision && status !== 'aprovado') return null;
+
+                            return (
+                              <div className="text-xs font-bold flex flex-col gap-1.5 pt-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {approvedInGroup === group.items.length &&
+                                  group.items.length > 0 ? (
+                                    <span className="text-emerald-400">
+                                      ✓ Todos os itens aprovados pelo cliente
+                                    </span>
+                                  ) : isPartialApproval ? (
+                                    <span className="bg-amber-500/20 text-amber-300 px-2.5 py-1 rounded-lg border border-amber-500/40">
+                                      Aprovação parcial — combine com o cliente quem compra a peça ou
+                                      faz o serviço
+                                    </span>
+                                  ) : refusedInGroup > 0 ? (
+                                    <span className="text-red-400">
+                                      ✕ Recusado pelo cliente
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">
+                                      Aguardando decisão do cliente
+                                    </span>
+                                  )}
+
+                                  {group.urgencia === 'vermelho' && refusedInGroup > 0 && (
+                                    <span className="bg-red-500/20 text-red-300 px-2.5 py-1 rounded-lg border border-red-500/40">
+                                      ⚠️ Cliente recusou item urgente
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
 
                           <div className="space-y-2.5">
                             {group.pecas.map(renderItemInputs)}
@@ -1724,9 +1778,55 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 {formatBRL(totals.total)}
               </span>
             </div>
+
+            {(() => {
+              const approvedItems = items.filter((i) => i.decisao === 'aprovado');
+              const hasApprovedLines = approvedItems.length > 0;
+              if (!hasApprovedLines && status !== 'aprovado') return null;
+
+              const subtotalAll = totals.subtotalPecas + totals.subtotalMaoDeObra;
+              const subtotalApproved = approvedItems.reduce(
+                (acc, it) =>
+                  acc + (Number(it.quantidade) || 0) * (Number(it.valor_unitario) || 0),
+                0
+              );
+              const approvedPropDiscount =
+                totals.desconto > 0 && subtotalAll > 0
+                  ? Math.round(
+                      totals.desconto * Math.min(1, subtotalApproved / subtotalAll) * 100
+                    ) / 100
+                  : 0;
+              const totalApproved = Math.max(0, subtotalApproved - approvedPropDiscount);
+
+              return (
+                <div className="mt-2 pt-3 border-t border-emerald-500/30 space-y-1.5">
+                  <div className="flex justify-between text-xs text-emerald-300">
+                    <span>
+                      Linhas aprovadas ({approvedItems.length} de {items.length})
+                    </span>
+                    <span className="font-mono-num">{formatBRL(subtotalApproved)}</span>
+                  </div>
+                  {approvedPropDiscount > 0 && (
+                    <div className="flex justify-between text-xs text-red-300">
+                      <span>Desconto proporcional aprovado</span>
+                      <span className="font-mono-num">- {formatBRL(approvedPropDiscount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-sm font-bold text-emerald-300">Total aprovado</span>
+                    <span className="font-mono-num text-xl font-bold text-emerald-400">
+                      {formatBRL(totalApproved)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
-          {status === 'aprovado' && (
+          {(status === 'aprovado' ||
+            status === 'em_servico' ||
+            status === 'finalizado' ||
+            items.some((i) => i.decisao === 'aprovado')) && (
             <button
               type="button"
               disabled={pdfBusy}

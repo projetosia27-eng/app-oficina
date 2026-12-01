@@ -228,6 +228,7 @@ export default function App() {
         tipo: it.tipo,
         quantidade: it.quantidade,
         valor_unitario: it.valor_unitario,
+        urgencia: it.urgencia || 'amarelo',
       }));
       const { data: insertedItems, error: itemsErr } = await supabase
         .from('orcamento_itens')

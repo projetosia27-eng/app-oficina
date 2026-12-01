@@ -161,19 +161,19 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     ? items.filter((i) => i.decisao === 'aprovado')
     : items;
   const defectGroups = groupItemsByDefect(activeItems);
-  const pecasVisiveis = activeItems.filter(
-    (p) => p.tipo === 'peca' && (Number(p.valor_unitario) || 0) > 0
-  );
-  const moVisiveis = activeItems.filter(
-    (m) => m.tipo === 'mao_de_obra' && (Number(m.valor_unitario) || 0) > 0
-  );
+  const pecasVisiveis = onlyApproved
+    ? activeItems.filter((p) => p.tipo === 'peca')
+    : activeItems.filter((p) => p.tipo === 'peca' && (Number(p.valor_unitario) || 0) > 0);
+  const moVisiveis = onlyApproved
+    ? activeItems.filter((m) => m.tipo === 'mao_de_obra')
+    : activeItems.filter((m) => m.tipo === 'mao_de_obra' && (Number(m.valor_unitario) || 0) > 0);
 
-  // 1) SEÇÃO DEFEITOS
+  // 1) SEÇÃO DEFEITOS (com bolinha colorida de urgência)
   if (defectGroups.length > 0) {
-    ensureSpace(14 + defectGroups.length * 5);
+    ensureSpace(14 + defectGroups.length * 5.2);
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
-    const boxH = 9 + defectGroups.length * 4.8;
+    const boxH = 9 + defectGroups.length * 5.2;
     doc.roundedRect(margin, y, contentWidth, boxH, 2, 2, 'FD');
 
     doc.setFont('helvetica', 'bold');
@@ -187,15 +187,37 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.setTextColor(30, 41, 59);
     defectGroups.forEach((dg, idx) => {
+      const rowY = y + 10.6 + idx * 5.2;
+      if (dg.urgencia === 'vermelho') {
+        doc.setFillColor(239, 68, 68);
+      } else if (dg.urgencia === 'verde') {
+        doc.setFillColor(16, 185, 129);
+      } else {
+        doc.setFillColor(245, 158, 11);
+      }
+      doc.circle(margin + 5, rowY - 1, 1.3, 'F');
+
       const urgLabel =
         dg.urgencia === 'vermelho'
-          ? ' [URGENTE]'
+          ? '[Urgente]'
           : dg.urgencia === 'verde'
-          ? ' [PODE ESPERAR]'
-          : ' [EM BREVE]';
-      doc.text(`• ${dg.areaName}: ${dg.defeito}${urgLabel}`, margin + 3.5, y + 10.5 + idx * 4.8);
+          ? '[Pode esperar]'
+          : '[Em breve]';
+
+      const originalGroupItems = items.filter(
+        (it) => it.area_do_carro === dg.areaId && (it.defeito || '').trim() === dg.defeito
+      );
+      const approvedCnt = originalGroupItems.filter((i) => i.decisao === 'aprovado').length;
+      const partialNote =
+        approvedCnt > 0 && approvedCnt < originalGroupItems.length ? ' (Aprovação parcial)' : '';
+
+      doc.setTextColor(30, 41, 59);
+      doc.text(
+        `${dg.areaName}: ${dg.defeito} ${urgLabel}${partialNote}`,
+        margin + 8.5,
+        rowY
+      );
     });
     y += boxH + 5;
   }
@@ -226,8 +248,11 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
 
     sectionRows.forEach((item, index) => {
       const areaName = AREA_MAP[item.area_do_carro]?.nome || 'Geral';
+      const decisao = item.decisao || 'pendente';
+      const decisaoLabel =
+        decisao === 'aprovado' ? 'Aprovado' : decisao === 'recusado' ? 'Recusado' : 'Pendente';
       const descLines = doc.splitTextToSize(item.descricao || '-', 102) as string[];
-      const rowHeight = Math.max(10, descLines.length * 4.2 + 5);
+      const rowHeight = Math.max(10.5, descLines.length * 4.2 + 5.5);
 
       ensureSpace(rowHeight + 4);
       if (y === 16) drawHeader();
@@ -244,10 +269,22 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
       doc.setTextColor(15, 23, 42);
       doc.text(descLines, margin + 3, y + 4.8);
 
+      const metaY = y + 4.8 + descLines.length * 4.1;
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(areaName, margin + 3, y + 4.8 + descLines.length * 4.1);
+      doc.text(`${areaName}  |  Status:`, margin + 3, metaY);
+
+      const prefixWidth = doc.getTextWidth(`${areaName}  |  Status: `);
+      doc.setFont('helvetica', 'bold');
+      if (decisao === 'aprovado') {
+        doc.setTextColor(5, 150, 105);
+      } else if (decisao === 'recusado') {
+        doc.setTextColor(220, 38, 38);
+      } else {
+        doc.setTextColor(100, 116, 139);
+      }
+      doc.text(decisaoLabel, margin + 3 + prefixWidth, metaY);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
@@ -269,7 +306,13 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(9);
     doc.setTextColor(100, 116, 139);
-    doc.text('Nenhum item com valor lançado neste orçamento.', margin + 3, y + 5);
+    doc.text(
+      onlyApproved
+        ? 'Nenhuma linha aprovada pelo cliente até o momento.'
+        : 'Nenhum item com valor lançado neste orçamento.',
+      margin + 3,
+      y + 5
+    );
     y += 12;
   } else {
     renderSectionTable('PEÇAS', pecasVisiveis, [249, 115, 22]);
@@ -280,7 +323,21 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   ensureSpace(46);
 
   // Totais
-  const totals = calcQuoteTotals(items, orcamento.desconto);
+  const allTotals = calcQuoteTotals(items, orcamento.desconto);
+  const allSubtotal = allTotals.subtotalPecas + allTotals.subtotalMaoDeObra;
+  const activeTotalsRaw = calcQuoteTotals(activeItems, 0);
+  const activeSubtotal = activeTotalsRaw.subtotalPecas + activeTotalsRaw.subtotalMaoDeObra;
+  const proportionalDesc =
+    (Number(orcamento.desconto) || 0) > 0 && allSubtotal > 0
+      ? Math.round(
+          (Number(orcamento.desconto) || 0) * Math.min(1, activeSubtotal / allSubtotal) * 100
+        ) / 100
+      : 0;
+
+  const totals = onlyApproved
+    ? calcQuoteTotals(activeItems, proportionalDesc)
+    : allTotals;
+
   const summaryW = 78;
   const summaryX = pageWidth - margin - summaryW;
 
@@ -302,7 +359,7 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   let totalY = y + 19;
   if (totals.desconto > 0) {
     doc.setTextColor(220, 38, 38);
-    doc.text('Desconto:', summaryX + 4, y + 17);
+    doc.text(onlyApproved ? 'Desc. Proporcional:' : 'Desconto:', summaryX + 4, y + 17);
     doc.text(`- ${formatBRL(totals.desconto)}`, pageWidth - margin - 4, y + 17, {
       align: 'right',
     });
@@ -315,7 +372,7 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(15, 23, 42);
-  doc.text('TOTAL:', summaryX + 4, totalY);
+  doc.text(onlyApproved ? 'TOTAL OS:' : 'TOTAL:', summaryX + 4, totalY);
   doc.setTextColor(234, 88, 12);
   doc.text(formatBRL(totals.total), pageWidth - margin - 4, totalY, { align: 'right' });
 

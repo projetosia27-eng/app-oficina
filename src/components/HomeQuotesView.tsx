@@ -225,11 +225,21 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                         <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                           <span>
-                            {items.length > 0 && items.every((i) => i.decisao === 'aprovado')
-                              ? 'Aprovado Total'
-                              : items.some((i) => i.decisao === 'recusado')
-                              ? 'Aprovado Parcial'
-                              : 'Aprovado pelo cliente'}{' '}
+                            {(() => {
+                              const approvedCount = items.filter(
+                                (i) => i.decisao === 'aprovado'
+                              ).length;
+                              if (items.length > 0 && approvedCount === items.length) {
+                                return 'Aprovado Total';
+                              }
+                              if (
+                                (approvedCount > 0 && approvedCount < items.length) ||
+                                items.some((i) => i.decisao === 'recusado')
+                              ) {
+                                return 'Aprovado Parcial';
+                              }
+                              return 'Aprovado pelo cliente';
+                            })()}{' '}
                             ·{' '}
                             <span className="font-mono-num">
                               {formatDateBR(orc.aprovado_em || orc.criado_em)}
