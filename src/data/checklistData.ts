@@ -392,51 +392,81 @@ export const AREA_MAP: Record<string, CarAreaDefinition> = Object.fromEntries(
   CAR_AREAS.map((area) => [area.id, area])
 );
 
-export const STATUS_OPTIONS: {
+export interface StatusInfo {
   value: OrcamentoStatus;
   label: string;
   colorClass: string;
   dotClass: string;
-}[] = [
+  badgeClass: string;
+}
+
+export const STATUS_OPTIONS: StatusInfo[] = [
   {
     value: 'rascunho',
     label: 'Rascunho',
     colorClass: 'text-slate-300',
     dotClass: 'bg-slate-400',
+    badgeClass: 'border-slate-600/60 bg-slate-700/40 text-slate-200',
   },
   {
     value: 'enviado',
-    label: 'Enviado',
+    label: 'Orçamento enviado',
     colorClass: 'text-sky-300',
     dotClass: 'bg-sky-400',
+    badgeClass: 'border-sky-500/40 bg-sky-500/15 text-sky-300',
   },
   {
     value: 'aprovado',
-    label: 'Aprovado',
+    label: 'Orçamento aprovado',
     colorClass: 'text-emerald-300',
     dotClass: 'bg-emerald-400',
+    badgeClass: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
   },
   {
-    value: 'em_servico',
-    label: 'Em serviço',
+    value: 'recusado',
+    label: 'Orçamento recusado',
+    colorClass: 'text-red-300',
+    dotClass: 'bg-red-400',
+    badgeClass: 'border-red-500/40 bg-red-500/15 text-red-300',
+  },
+  {
+    value: 'aguardando_peca',
+    label: 'Aguardando peça',
+    colorClass: 'text-amber-300',
+    dotClass: 'bg-amber-400',
+    badgeClass: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+  },
+  {
+    value: 'em_manutencao',
+    label: 'Em manutenção',
     colorClass: 'text-orange-300',
     dotClass: 'bg-orange-400',
+    badgeClass: 'border-orange-500/40 bg-orange-500/15 text-orange-300',
+  },
+  {
+    value: 'pronto_retirada',
+    label: 'Pronto para retirar',
+    colorClass: 'text-teal-300',
+    dotClass: 'bg-teal-400',
+    badgeClass: 'border-teal-500/40 bg-teal-500/15 text-teal-300',
   },
   {
     value: 'finalizado',
-    label: 'Finalizado',
+    label: 'Finalizado (entregue)',
     colorClass: 'text-lime-300',
     dotClass: 'bg-lime-400',
+    badgeClass: 'border-lime-500/40 bg-lime-500/15 text-lime-300',
   },
 ];
 
-export function getStatusInfo(status: OrcamentoStatus) {
+export function getStatusInfo(status: OrcamentoStatus | string): StatusInfo {
   return (
     STATUS_OPTIONS.find((s) => s.value === status) || {
-      value: status,
+      value: status as OrcamentoStatus,
       label: status,
       colorClass: 'text-slate-300',
       dotClass: 'bg-slate-400',
+      badgeClass: 'border-slate-600/60 bg-slate-700/40 text-slate-200',
     }
   );
 }

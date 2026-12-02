@@ -45,7 +45,7 @@ create table if not exists public.orcamentos (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   cliente_id uuid not null references public.clientes(id) on delete restrict,
   veiculo_id uuid not null references public.veiculos(id) on delete restrict,
-  status text not null default 'rascunho' check (status in ('rascunho', 'enviado', 'aprovado', 'em_servico', 'finalizado')),
+  status text not null default 'rascunho' check (status in ('rascunho', 'enviado', 'aprovado', 'recusado', 'aguardando_peca', 'em_manutencao', 'pronto_retirada', 'finalizado')),
   desconto numeric(12, 2) not null default 0,
   validade_dias integer not null default 7,
   observacoes text not null default '',

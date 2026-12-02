@@ -1,36 +1,51 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  CalendarClock,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   FileText,
+  History,
   Link2,
   Mail,
   MessageCircle,
   Plus,
   Search,
+  Send,
   Share2,
   Trash2,
   Wrench,
   X,
 } from 'lucide-react';
-import { AREA_MAP, CAR_AREAS, getDefectDefaults, STATUS_OPTIONS } from '../data/checklistData';
+import {
+  AREA_MAP,
+  CAR_AREAS,
+  getDefectDefaults,
+  getStatusInfo,
+  STATUS_OPTIONS,
+} from '../data/checklistData';
 import {
   buildApprovalLink,
   buildClientApprovalWhatsAppUrl,
   buildClientEmailMailtoUrl,
   buildClientQuoteWhatsAppUrl,
+  buildStatusUpdateWhatsAppUrl,
   buildSupplierQuoteWhatsAppUrl,
   calcApprovedQuoteTotals,
   calcUrgencySubtotals,
+  dateTimeLocalInputToIso,
   formatBRL,
   formatDateTimeBR,
   formatKm,
   formatPlacaDisplay,
+  formatPrevisaoEntregaBR,
   getUrgencyInfo,
   groupItemsByDefect,
+  isoToDateTimeLocalInput,
   normalizePlaca,
   UrgencyLevel,
 } from '../lib/formatters';
@@ -46,6 +61,7 @@ import type {
   Orcamento,
   OrcamentoItem,
   OrcamentoStatus,
+  OrcamentoStatusHist,
   ServicoPadrao,
   Veiculo,
 } from '../types';
@@ -126,7 +142,9 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     [initialOrcamento]
   );
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(initialOrcamento ? 2 : 1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(
+    initialOrcamento ? (initialOrcamento.status === 'rascunho' ? 2 : 4) : 1
+  );
   const [orcamentoId, setOrcamentoId] = useState<string | null>(initialOrcamento?.id || null);
   const [orcamentoToken, setOrcamentoToken] = useState<string | null>(
     initialOrcamento?.token || null
@@ -167,10 +185,26 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   const [newDefectName, setNewDefectName] = useState('');
   const [addingDefectBusy, setAddingDefectBusy] = useState(false);
 
-  // Passo 4: Resumo & Status
+  // Passo 4: Resumo, Status & Acompanhamento
   const [status, setStatus] = useState<OrcamentoStatus>(
     initialOrcamento?.status || 'rascunho'
   );
+  const [selectedTrackingStatus, setSelectedTrackingStatus] = useState<OrcamentoStatus>(
+    initialOrcamento?.status && initialOrcamento.status !== 'rascunho'
+      ? initialOrcamento.status
+      : 'em_manutencao'
+  );
+  const [previsaoEntregaIso, setPrevisaoEntregaIso] = useState<string | null>(
+    initialOrcamento?.previsao_entrega || null
+  );
+  const [previsaoLocalInput, setPrevisaoLocalInput] = useState<string>(() =>
+    isoToDateTimeLocalInput(initialOrcamento?.previsao_entrega)
+  );
+  const [mensagemCliente, setMensagemCliente] = useState('');
+  const [statusHistory, setStatusHistory] = useState<OrcamentoStatusHist[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
   const [desconto, setDesconto] = useState<number>(Number(initialOrcamento?.desconto) || 0);
   const [validadeDias, setValidadeDias] = useState(
     String(initialOrcamento?.validade_dias ?? 7)
@@ -195,6 +229,33 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   const [duplicating, setDuplicating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const loadStatusHistory = useCallback(
+    async (idOverride?: string | null) => {
+      const targetId = idOverride || orcamentoId;
+      if (!supabase || !targetId) return;
+      setHistoryLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('orcamento_status_hist')
+          .select('*')
+          .eq('orcamento_id', targetId)
+          .order('criado_em', { ascending: true });
+        if (!error && Array.isArray(data)) {
+          setStatusHistory(data as OrcamentoStatusHist[]);
+        }
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [orcamentoId]
+  );
+
+  useEffect(() => {
+    if (orcamentoId) {
+      loadStatusHistory(orcamentoId);
+    }
+  }, [orcamentoId, loadStatusHistory]);
 
   const selectedCliente = useMemo(
     () => clientes.find((c) => c.id === clienteId) || initialOrcamento?.clientes || null,
@@ -679,11 +740,81 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     }
   };
 
-  // Promove status de rascunho para enviado ao gerar/enviar o link
+  // Promove status de rascunho para enviado chamando atualizar_status (para registrar no histórico)
   const promoteToEnviadoIfDraft = async (): Promise<string | null> => {
-    const nextStatus: OrcamentoStatus = status === 'rascunho' ? 'enviado' : status;
-    const token = await handleSaveSummary(nextStatus);
+    if (!supabase) return orcamentoToken;
+    const { id, token } = await ensureOrcamentoSaved();
+    if (status === 'rascunho') {
+      const previsaoIso = dateTimeLocalInputToIso(previsaoLocalInput) || previsaoEntregaIso;
+      const { error } = await supabase.rpc('atualizar_status', {
+        p_orcamento: id,
+        p_status: 'enviado',
+        p_mensagem: null,
+        p_previsao: previsaoIso,
+      });
+      if (error) throw error;
+      setStatus('enviado');
+      setSelectedTrackingStatus('em_manutencao');
+      await loadStatusHistory(id);
+      await onSaved();
+    }
     return token;
+  };
+
+  const handleUpdateTrackingStatus = async (notifyClient: boolean) => {
+    if (!supabase) return;
+    setUpdatingStatus(true);
+    setErrorMsg(null);
+    try {
+      const { id, token } = await ensureOrcamentoSaved();
+      const previsaoIso = dateTimeLocalInputToIso(previsaoLocalInput);
+      const cleanMsg = mensagemCliente.trim().slice(0, 300);
+
+      const { error } = await supabase.rpc('atualizar_status', {
+        p_orcamento: id,
+        p_status: selectedTrackingStatus,
+        p_mensagem: cleanMsg || null,
+        p_previsao: previsaoIso,
+      });
+      if (error) throw error;
+
+      setStatus(selectedTrackingStatus);
+      setPrevisaoEntregaIso(previsaoIso);
+      setMensagemCliente('');
+      await loadStatusHistory(id);
+      await onSaved();
+
+      if (notifyClient) {
+        if (selectedCliente?.telefone) {
+          const statusLabel = getStatusInfo(selectedTrackingStatus).label;
+          const waUrl = buildStatusUpdateWhatsAppUrl({
+            cliente: selectedCliente,
+            veiculo: selectedVeiculo,
+            oficina,
+            statusLabel,
+            previsaoIso,
+            mensagem: cleanMsg || null,
+            token,
+          });
+          const link = document.createElement('a');
+          link.href = waUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          showToast('Status atualizado e WhatsApp aberto!');
+        } else {
+          showToast('Status atualizado! Cadastre o telefone do cliente para avisar no WhatsApp.');
+        }
+      } else {
+        showToast('Acompanhamento atualizado!');
+      }
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    } finally {
+      setUpdatingStatus(false);
+    }
   };
 
   const handleCopyApprovalLink = async () => {
@@ -696,7 +827,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
         return;
       }
       await navigator.clipboard.writeText(link);
-      showToast('Link de aprovação copiado! Status atualizado para Enviado.');
+      showToast('Link de aprovação copiado! Status atualizado para Orçamento enviado.');
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
     }
@@ -708,23 +839,27 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       return;
     }
     setErrorMsg(null);
-    const token = await promoteToEnviadoIfDraft();
-    const snapshot = buildCurrentOrcamentoSnapshot(token);
-    const url = buildClientApprovalWhatsAppUrl({
-      cliente: selectedCliente,
-      veiculo: selectedVeiculo,
-      oficina,
-      orcamento: snapshot,
-      items,
-    });
-    const link = document.createElement('a');
-    link.href = url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast('WhatsApp aberto com o link de aprovação!');
+    try {
+      const token = await promoteToEnviadoIfDraft();
+      const snapshot = buildCurrentOrcamentoSnapshot(token);
+      const url = buildClientApprovalWhatsAppUrl({
+        cliente: selectedCliente,
+        veiculo: selectedVeiculo,
+        oficina,
+        orcamento: snapshot,
+        items,
+      });
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('WhatsApp aberto com o link de aprovação!');
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    }
   };
 
   const buildCurrentOrcamentoSnapshot = (tokenOverride?: string | null): Orcamento => ({
@@ -739,6 +874,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     criado_em: initialOrcamento?.criado_em || new Date().toISOString(),
     token: tokenOverride ?? orcamentoToken,
     aprovado_em: aprovadoEm,
+    previsao_entrega: dateTimeLocalInputToIso(previsaoLocalInput) || previsaoEntregaIso || null,
   });
 
   const handleDownloadPdf = async () => {
@@ -984,7 +1120,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           { num: 1 as const, label: '1. Carro' },
           { num: 2 as const, label: '2. Checklist' },
           { num: 3 as const, label: '3. Itens' },
-          { num: 4 as const, label: '4. PDF/Envio' },
+          { num: 4 as const, label: '4. Status/PDF' },
         ].map((s) => (
           <button
             key={s.num}
@@ -1713,26 +1849,260 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </div>
           </div>
 
-          {/* Status */}
-          <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-3">
-            <h3 className="text-base font-bold text-white">Status do Orçamento</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {STATUS_OPTIONS.map((st) => (
-                <button
-                  key={st.value}
-                  type="button"
-                  onClick={() => handleSaveSummary(st.value)}
-                  className={`min-h-[48px] rounded-xl px-3 text-sm font-bold transition ${
-                    status === st.value
-                      ? 'bg-orange-500 text-slate-950'
-                      : 'border border-slate-700 bg-[#0f1115] text-slate-300 hover:border-slate-600'
-                  }`}
-                >
-                  {st.label}
-                </button>
-              ))}
+          {/* Card Acompanhamento (aparece depois que o orçamento foi enviado) */}
+          {status === 'rascunho' ? (
+            <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-white">Acompanhamento do Serviço</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Copie ou envie o link de aprovação acima para mudar o status para{' '}
+                  <strong className="text-sky-300">Orçamento enviado</strong> e liberar o
+                  acompanhamento e histórico.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={saving || updatingStatus}
+                onClick={() => promoteToEnviadoIfDraft().catch((e) => setErrorMsg(formatSupabaseError(e)))}
+                className="min-h-[44px] rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 text-xs font-bold text-sky-300 hover:bg-sky-500/25 shrink-0"
+              >
+                Marcar como enviado
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-2xl border border-orange-500/30 bg-[#181c23] p-4 sm:p-5 space-y-4">
+              {(() => {
+                const currentStatusInfo = getStatusInfo(status);
+                const previsaoAtualFmt = formatPrevisaoEntregaBR(previsaoEntregaIso);
+                const previsaoDigitadaFmt = formatPrevisaoEntregaBR(
+                  dateTimeLocalInputToIso(previsaoLocalInput)
+                );
+                const needsForecastHint =
+                  (selectedTrackingStatus === 'em_manutencao' ||
+                    selectedTrackingStatus === 'aguardando_peca') &&
+                  !previsaoLocalInput;
+
+                const quickSteps: { value: OrcamentoStatus; label: string }[] = [
+                  { value: 'em_manutencao', label: 'Iniciar manutenção' },
+                  { value: 'aguardando_peca', label: 'Aguardando peça' },
+                  { value: 'pronto_retirada', label: 'Pronto para retirar' },
+                  { value: 'finalizado', label: 'Finalizar (entregue)' },
+                ];
+
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+                      <div>
+                        <h3 className="text-lg font-bold text-white">Acompanhamento</h3>
+                        {previsaoAtualFmt && (
+                          <p className="text-xs text-slate-300 mt-0.5 flex items-center gap-1.5">
+                            <Clock className="h-3.5 w-3.5 text-orange-400" />
+                            <span>Previsão atual: {previsaoAtualFmt}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <span
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-bold ${currentStatusInfo.badgeClass}`}
+                      >
+                        <span className={`h-2.5 w-2.5 rounded-full ${currentStatusInfo.dotClass}`} />
+                        <span>{currentStatusInfo.label}</span>
+                      </span>
+                    </div>
+
+                    {/* Botões rápidos para o próximo passo */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                        Próximo passo rápido
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {quickSteps.map((qs) => {
+                          const active = selectedTrackingStatus === qs.value;
+                          const info = getStatusInfo(qs.value);
+                          return (
+                            <button
+                              key={qs.value}
+                              type="button"
+                              onClick={() => setSelectedTrackingStatus(qs.value)}
+                              className={`min-h-[48px] rounded-xl border px-3 py-2 text-xs sm:text-sm font-bold text-left flex items-center gap-2 transition ${
+                                active
+                                  ? `${info.badgeClass} ring-2 ring-orange-500/50`
+                                  : 'border-slate-700 bg-[#0f1115] text-slate-200 hover:border-slate-600'
+                              }`}
+                            >
+                              <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${info.dotClass}`} />
+                              <span className="leading-tight">{qs.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Escolher qualquer status da lista */}
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+                        Ou escolha qualquer status
+                      </label>
+                      <select
+                        value={selectedTrackingStatus}
+                        onChange={(e) =>
+                          setSelectedTrackingStatus(e.target.value as OrcamentoStatus)
+                        }
+                        className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-sm font-semibold text-white focus:border-orange-500 focus:outline-none"
+                      >
+                        {STATUS_OPTIONS.filter((st) => st.value !== 'rascunho').map((st) => (
+                          <option key={st.value} value={st.value}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Previsão de entrega */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="previsao-entrega-input"
+                          className="flex items-center gap-1.5 text-sm font-semibold text-slate-200"
+                        >
+                          <CalendarClock className="h-4 w-4 text-orange-400" />
+                          <span>Previsão de entrega</span>
+                        </label>
+                        {previsaoLocalInput && (
+                          <button
+                            type="button"
+                            onClick={() => setPrevisaoLocalInput('')}
+                            className="text-xs text-slate-400 hover:text-red-400 font-semibold"
+                          >
+                            Limpar data
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="previsao-entrega-input"
+                        type="datetime-local"
+                        value={previsaoLocalInput}
+                        onChange={(e) => setPrevisaoLocalInput(e.target.value)}
+                        className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                      />
+                      {previsaoDigitadaFmt && (
+                        <p className="text-xs text-orange-300 font-medium">
+                          Será exibido para o cliente: {previsaoDigitadaFmt}
+                        </p>
+                      )}
+                      {needsForecastHint && (
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 flex items-center gap-2 text-xs text-amber-200">
+                          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                          <span>
+                            Sugestão: informe uma previsão de entrega para o cliente acompanhar
+                            quando o carro fica pronto.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Mensagem opcional para o cliente */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="mensagem-cliente-input"
+                          className="text-sm font-semibold text-slate-200"
+                        >
+                          Mensagem para o cliente (opcional)
+                        </label>
+                        <span className="text-xs font-mono-num text-slate-400">
+                          {mensagemCliente.length}/300
+                        </span>
+                      </div>
+                      <textarea
+                        id="mensagem-cliente-input"
+                        rows={2}
+                        maxLength={300}
+                        value={mensagemCliente}
+                        onChange={(e) => setMensagemCliente(e.target.value.slice(0, 300))}
+                        placeholder="Ex.: A peça chega amanhã de manhã"
+                        className="w-full rounded-xl border border-slate-700 bg-[#0f1115] p-3 text-sm text-white placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Botões Salvar e avisar o cliente */}
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <button
+                        type="button"
+                        disabled={updatingStatus || saving}
+                        onClick={() => handleUpdateTrackingStatus(true)}
+                        className="flex-1 min-h-[54px] inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm sm:text-base font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition disabled:opacity-50"
+                      >
+                        <Send className="h-4 w-4" />
+                        <span>
+                          {updatingStatus ? 'Salvando...' : 'Salvar e avisar o cliente'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={updatingStatus || saving}
+                        onClick={() => handleUpdateTrackingStatus(false)}
+                        className="min-h-[50px] sm:min-h-[54px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-xs sm:text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        Só salvar
+                      </button>
+                    </div>
+
+                    {/* Histórico do orçamento */}
+                    <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-400">
+                          <History className="h-4 w-4 text-orange-400" />
+                          <span>Histórico do orçamento</span>
+                        </div>
+                        {historyLoading && (
+                          <span className="text-[11px] text-slate-500">Atualizando...</span>
+                        )}
+                      </div>
+
+                      {statusHistory.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          Nenhuma mudança de status registrada no histórico ainda.
+                        </p>
+                      ) : (
+                        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                          {statusHistory.map((h, idx) => {
+                            const hInfo = getStatusInfo(h.status);
+                            return (
+                              <div
+                                key={h.id || `${h.status}-${h.criado_em}-${idx}`}
+                                className="rounded-xl border border-slate-800 bg-[#0f1115] px-3 py-2.5 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-bold ${hInfo.badgeClass}`}
+                                  >
+                                    <span
+                                      className={`h-1.5 w-1.5 rounded-full ${hInfo.dotClass}`}
+                                    />
+                                    <span>{hInfo.label}</span>
+                                  </span>
+                                  <span className="font-mono-num text-[11px] text-slate-400">
+                                    {formatDateTimeBR(h.criado_em)}
+                                  </span>
+                                </div>
+                                {h.mensagem && h.mensagem.trim() && (
+                                  <p className="text-xs text-slate-200 whitespace-pre-line">
+                                    {h.mensagem}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
 
           {/* Desconto, Validade e Observações */}
           <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-4">
@@ -1863,7 +2233,9 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           </div>
 
           {(status === 'aprovado' ||
-            status === 'em_servico' ||
+            status === 'aguardando_peca' ||
+            status === 'em_manutencao' ||
+            status === 'pronto_retirada' ||
             status === 'finalizado' ||
             items.some((i) => i.decisao === 'aprovado')) && (
             <button
@@ -1908,7 +2280,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 rel="noopener noreferrer"
                 onClick={() => {
                   if (status === 'rascunho') {
-                    handleSaveSummary('enviado');
+                    promoteToEnviadoIfDraft().catch((e) => setErrorMsg(formatSupabaseError(e)));
                   }
                 }}
                 className="min-h-[56px] inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-base font-bold text-white hover:bg-emerald-500 active:scale-[0.98] transition"

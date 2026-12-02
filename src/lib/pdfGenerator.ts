@@ -8,6 +8,7 @@ import {
   formatDateBR,
   formatKm,
   formatPlacaDisplay,
+  formatPrevisaoEntregaBR,
   groupItemsByDefect,
 } from './formatters';
 
@@ -150,6 +151,20 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   doc.text(`Quilometragem: ${formatKm(veiculo?.km)}`, margin + colW + 7, y + 21);
 
   y += 29;
+
+  if (onlyApproved && orcamento.previsao_entrega) {
+    const previsaoFmt = formatPrevisaoEntregaBR(orcamento.previsao_entrega);
+    if (previsaoFmt) {
+      doc.setFillColor(255, 247, 237);
+      doc.setDrawColor(253, 186, 116);
+      doc.roundedRect(margin, y, contentWidth, 9, 2, 2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(194, 65, 12);
+      doc.text(`PREVISÃO DE ENTREGA: ${previsaoFmt}`, margin + 3.5, y + 6);
+      y += 13;
+    }
+  }
 
   const ensureSpace = (needed: number) => {
     if (y + needed > pageHeight - 26) {

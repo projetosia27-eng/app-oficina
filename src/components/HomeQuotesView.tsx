@@ -1,11 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronRight, Copy, FileText, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Copy,
+  FileText,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { getStatusInfo, STATUS_OPTIONS } from '../data/checklistData';
 import {
   calcApprovedQuoteTotals,
   formatBRL,
   formatDateBR,
   formatPlacaDisplay,
+  formatPrevisaoEntregaBR,
+  isPrevisaoAtrasada,
 } from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Orcamento, OrcamentoStatus } from '../types';
@@ -32,6 +45,7 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | OrcamentoStatus>('todos');
+  const [sortBy, setSortBy] = useState<'recentes' | 'previsao_entrega'>('recentes');
   const [deleteTarget, setDeleteTarget] = useState<Orcamento | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
@@ -39,7 +53,7 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return orcamentos.filter((orc) => {
+    const list = orcamentos.filter((orc) => {
       if (statusFilter !== 'todos' && orc.status !== statusFilter) return false;
       if (!q) return true;
       const placa = (orc.veiculos?.placa || '').toLowerCase();
@@ -53,14 +67,33 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
         cliente.includes(q)
       );
     });
-  }, [orcamentos, search, statusFilter]);
+
+    if (sortBy === 'previsao_entrega') {
+      return [...list].sort((a, b) => {
+        const aTime = a.previsao_entrega ? new Date(a.previsao_entrega).getTime() : NaN;
+        const bTime = b.previsao_entrega ? new Date(b.previsao_entrega).getTime() : NaN;
+        const aValid = !Number.isNaN(aTime);
+        const bValid = !Number.isNaN(bTime);
+        if (aValid && bValid) return aTime - bTime;
+        if (aValid) return -1;
+        if (bValid) return 1;
+        return new Date(b.criado_em).getTime() - new Date(a.criado_em).getTime();
+      });
+    }
+
+    return list;
+  }, [orcamentos, search, statusFilter, sortBy]);
 
   const counts = useMemo(() => {
     const abertos = orcamentos.filter(
       (o) => o.status === 'rascunho' || o.status === 'enviado'
     ).length;
     const emServico = orcamentos.filter(
-      (o) => o.status === 'aprovado' || o.status === 'em_servico'
+      (o) =>
+        o.status === 'aprovado' ||
+        o.status === 'aguardando_peca' ||
+        o.status === 'em_manutencao' ||
+        o.status === 'pronto_retirada'
     ).length;
     return { total: orcamentos.length, abertos, emServico };
   }, [orcamentos]);
@@ -131,16 +164,31 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
         </div>
       )}
 
-      {/* Busca por placa ou nome */}
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-500" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar por placa (ex.: ABC1D23), carro ou nome do cliente..."
-          className="w-full min-h-[52px] rounded-2xl border border-slate-800 bg-[#181c23] pl-12 pr-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
-        />
+      {/* Busca e Ordenação */}
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-500" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por placa (ex.: ABC1D23), carro ou nome do cliente..."
+            className="w-full min-h-[52px] rounded-2xl border border-slate-800 bg-[#181c23] pl-12 pr-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="relative shrink-0 sm:w-64">
+          <ArrowUpDown className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-orange-400" />
+          <select
+            aria-label="Ordenar orçamentos"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'recentes' | 'previsao_entrega')}
+            className="w-full min-h-[52px] rounded-2xl border border-slate-800 bg-[#181c23] pl-10 pr-4 text-sm font-semibold text-slate-100 focus:border-orange-500 focus:outline-none"
+          >
+            <option value="recentes">Mais recentes</option>
+            <option value="previsao_entrega">Por previsão de entrega</option>
+          </select>
+        </div>
       </div>
 
       {/* Filtros de status */}
@@ -161,13 +209,18 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
             key={st.value}
             type="button"
             onClick={() => setStatusFilter(st.value)}
-            className={`min-h-[42px] rounded-xl px-4 text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+            className={`min-h-[42px] rounded-xl px-4 text-sm font-semibold transition whitespace-nowrap shrink-0 inline-flex items-center gap-2 ${
               statusFilter === st.value
                 ? 'bg-orange-500 text-slate-950'
                 : 'bg-[#181c23] text-slate-300 border border-slate-800 hover:border-slate-700'
             }`}
           >
-            {st.label}
+            <span
+              className={`h-2 w-2 rounded-full ${
+                statusFilter === st.value ? 'bg-slate-950' : st.dotClass
+              }`}
+            />
+            <span>{st.label}</span>
           </button>
         ))}
       </div>
@@ -203,6 +256,8 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
               ? summary.approvedTotals.total
               : summary.allTotals.total;
             const statusInfo = getStatusInfo(orc.status);
+            const atrasado = isPrevisaoAtrasada(orc.previsao_entrega, orc.status);
+            const previsaoFmt = formatPrevisaoEntregaBR(orc.previsao_entrega);
 
             return (
               <div
@@ -215,7 +270,22 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                   className="flex-1 min-w-0 p-4 text-left flex flex-col justify-between gap-3 active:bg-slate-800/40"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${statusInfo.badgeClass}`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dotClass}`} />
+                          <span>{statusInfo.label}</span>
+                        </span>
+                        {atrasado && (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-red-500/50 bg-red-500/20 px-2 py-0.5 text-[11px] font-bold text-red-300">
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                            <span>Atrasado</span>
+                          </span>
+                        )}
+                      </div>
+
                       <div className="flex items-center gap-2.5 flex-wrap">
                         <span className="font-mono-num text-base font-bold tracking-wider text-orange-400">
                           {formatPlacaDisplay(orc.veiculos?.placa)}
@@ -225,12 +295,28 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                           {orc.veiculos?.ano ? `${orc.veiculos.ano}` : ''}
                         </span>
                       </div>
-                      <p className="mt-1 text-sm text-slate-300 truncate font-medium">
+
+                      <p className="text-sm text-slate-300 truncate font-medium">
                         {orc.clientes?.nome || 'Cliente não informado'}
                       </p>
 
+                      {previsaoFmt && (
+                        <div
+                          className={`flex items-center gap-1.5 text-xs font-medium ${
+                            atrasado ? 'text-red-300' : 'text-slate-300'
+                          }`}
+                        >
+                          <Clock
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              atrasado ? 'text-red-400' : 'text-orange-400'
+                            }`}
+                          />
+                          <span>Previsão: {previsaoFmt}</span>
+                        </div>
+                      )}
+
                       {orc.status === 'aprovado' && (
-                        <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                           <span>
                             {(() => {
@@ -262,10 +348,6 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                     <div className="flex items-center gap-2 text-xs text-slate-400 min-w-0">
-                      <span className={`font-semibold ${statusInfo.colorClass}`}>
-                        {statusInfo.label}
-                      </span>
-                      <span aria-hidden="true">·</span>
                       <span className="font-mono-num">{formatDateBR(orc.criado_em)}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num">{items.length} itens</span>

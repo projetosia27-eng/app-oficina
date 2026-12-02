@@ -2,8 +2,19 @@ export type OrcamentoStatus =
   | 'rascunho'
   | 'enviado'
   | 'aprovado'
-  | 'em_servico'
+  | 'recusado'
+  | 'aguardando_peca'
+  | 'em_manutencao'
+  | 'pronto_retirada'
   | 'finalizado';
+
+export interface OrcamentoStatusHist {
+  id?: string;
+  orcamento_id?: string;
+  status: OrcamentoStatus;
+  mensagem?: string | null;
+  criado_em: string;
+}
 
 export type ItemTipo = 'peca' | 'mao_de_obra';
 
@@ -68,6 +79,7 @@ export interface Orcamento {
   criado_em: string;
   token?: string | null;
   aprovado_em?: string | null;
+  previsao_entrega?: string | null;
   // Joins opcionais no front
   clientes?: Cliente | null;
   veiculos?: Veiculo | null;

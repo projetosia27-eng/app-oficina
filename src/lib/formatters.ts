@@ -1,5 +1,12 @@
 import { AREA_MAP } from '../data/checklistData';
-import type { Cliente, Oficina, Orcamento, OrcamentoItem, Veiculo } from '../types';
+import type {
+  Cliente,
+  Oficina,
+  Orcamento,
+  OrcamentoItem,
+  OrcamentoStatus,
+  Veiculo,
+} from '../types';
 
 export const PUBLIC_APPROVAL_BASE_URL = 'https://app-oficina-t4fo.vercel.app';
 
@@ -38,6 +45,54 @@ export function formatDateTimeBR(isoDate: string | null | undefined): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export function formatPrevisaoEntregaBR(isoDate: string | null | undefined): string {
+  if (!isoDate) return '';
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const weekday = d
+    .toLocaleDateString('pt-BR', { weekday: 'short' })
+    .replace(/\.$/, '');
+  const dayMonth = d.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+  });
+  const time = d.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${weekday}, ${dayMonth} às ${time}`;
+}
+
+export function isoToDateTimeLocalInput(isoDate: string | null | undefined): string {
+  if (!isoDate) return '';
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+export function dateTimeLocalInputToIso(value: string): string | null {
+  if (!value || !value.trim()) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+export function isPrevisaoAtrasada(
+  previsao: string | null | undefined,
+  status: OrcamentoStatus
+): boolean {
+  if (!previsao) return false;
+  if (status === 'pronto_retirada' || status === 'finalizado' || status === 'recusado') {
+    return false;
+  }
+  const time = new Date(previsao).getTime();
+  if (Number.isNaN(time)) return false;
+  return time < Date.now();
 }
 
 export function formatKm(km: number | null | undefined): string {
@@ -480,4 +535,41 @@ export function buildClientEmailMailtoUrl(params: {
     `${oficinaNome}${params.oficina?.telefone ? ` · ${params.oficina.telefone}` : ''}`;
 
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+export function buildStatusUpdateWhatsAppUrl(params: {
+  cliente?: Cliente | null;
+  veiculo?: Veiculo | null;
+  oficina?: Oficina | null;
+  statusLabel: string;
+  previsaoIso?: string | null;
+  mensagem?: string | null;
+  token?: string | null;
+}): string {
+  const phone = sanitizePhoneForWhatsApp(params.cliente?.telefone || '');
+  const oficinaNome = params.oficina?.nome?.trim() || 'OficinaPro';
+  const carro = params.veiculo
+    ? `${params.veiculo.marca} ${params.veiculo.modelo} (${formatPlacaDisplay(params.veiculo.placa)})`.trim()
+    : 'seu veículo';
+  const previsaoFmt = formatPrevisaoEntregaBR(params.previsaoIso);
+  const trackingLink = buildApprovalLink(params.token);
+
+  const lines: string[] = [
+    `Olá ${params.cliente?.nome || ''}! Atualização da *${oficinaNome}* sobre ${carro}:`,
+    ``,
+    `📌 *Status:* ${params.statusLabel}`,
+  ];
+
+  if (previsaoFmt) {
+    lines.push(`🕒 *Previsão de entrega:* ${previsaoFmt}`);
+  }
+  if (params.mensagem && params.mensagem.trim()) {
+    lines.push(`💬 *Obs.:* ${params.mensagem.trim()}`);
+  }
+  if (trackingLink) {
+    lines.push(``);
+    lines.push(`Acompanhe em tempo real pelo link:\n${trackingLink}`);
+  }
+
+  return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
