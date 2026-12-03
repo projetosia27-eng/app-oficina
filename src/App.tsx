@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
+  BookOpen,
   Building2,
   ClipboardList,
   Database,
@@ -14,15 +15,18 @@ import {
 import { AuthScreen } from './components/AuthScreen';
 import { ClientsVehiclesView } from './components/ClientsVehiclesView';
 import { ConfirmModal } from './components/ConfirmModal';
+import { HelpView } from './components/HelpView';
 import { HomeQuotesView } from './components/HomeQuotesView';
 import { MyDefectsView } from './components/MyDefectsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrcamentoEditor } from './components/OrcamentoEditor';
+import { PartsCatalogView } from './components/PartsCatalogView';
 import { PublicQuoteApprovalView } from './components/PublicQuoteApprovalView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SqlSetupModal } from './components/SqlSetupModal';
 import { StandardServicesView } from './components/StandardServicesView';
 import { SuppliersView } from './components/SuppliersView';
+import { TutorialModal } from './components/TutorialModal';
 import { WorkshopProfileView } from './components/WorkshopProfileView';
 import { formatSupabaseError, isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
@@ -70,6 +74,13 @@ export default function App() {
   const [showSqlModal, setShowSqlModal] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
+
+  useEffect(() => {
+    if (oficina && oficina.tutorial_visto === false) {
+      setShowTutorial(true);
+    }
+  }, [oficina]);
 
   useEffect(() => {
     if (publicQuoteToken) return;
@@ -271,11 +282,25 @@ export default function App() {
   const navItems: { id: AppTab; label: string; shortLabel: string; icon: typeof ClipboardList }[] = [
     { id: 'inicio', label: 'Orçamentos', shortLabel: 'Início', icon: ClipboardList },
     { id: 'clientes', label: 'Clientes', shortLabel: 'Clientes', icon: Users },
-    { id: 'fornecedores', label: 'Fornecedores', shortLabel: 'Peças', icon: Truck },
-    { id: 'servicos', label: 'Serviços', shortLabel: 'Serviços', icon: Wrench },
-    { id: 'defeitos', label: 'Meus Defeitos', shortLabel: 'Defeitos', icon: ListChecks },
+    { id: 'catalogo', label: 'Catálogo', shortLabel: 'Catálogo', icon: BookOpen },
     { id: 'oficina', label: 'Minha Oficina', shortLabel: 'Oficina', icon: Building2 },
   ];
+
+  const handleCompleteTutorial = async () => {
+    if (!supabase || !session?.user) return;
+    try {
+      await supabase
+        .from('oficinas')
+        .upsert({ user_id: session.user.id, tutorial_visto: true }, { onConflict: 'user_id' });
+      if (oficina) {
+        setOficina({ ...oficina, tutorial_visto: true });
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setShowTutorial(false);
+    }
+  };
 
   return (
     <div className="min-h-dvh bg-[#0f1115] text-slate-100 flex flex-col">
@@ -424,31 +449,26 @@ export default function App() {
             onOpenQuote={openExistingQuote}
             onStartQuoteForVehicle={(cId, vId) => openNewQuote(cId, vId)}
           />
-        ) : activeTab === 'fornecedores' ? (
-          <SuppliersView
+        ) : activeTab === 'catalogo' ? (
+          <PartsCatalogView
             userId={session.user.id}
             fornecedores={fornecedores}
-            onRefresh={loadAllData}
-          />
-        ) : activeTab === 'servicos' ? (
-          <StandardServicesView
-            userId={session.user.id}
-            servicos={servicosPadrao}
-            onRefresh={loadAllData}
-          />
-        ) : activeTab === 'defeitos' ? (
-          <MyDefectsView
-            userId={session.user.id}
-            defeitos={defeitosPersonalizados}
+            servicosPadrao={servicosPadrao}
+            defeitosPersonalizados={defeitosPersonalizados}
             onRefresh={loadAllData}
           />
         ) : (
-          <WorkshopProfileView
-            userId={session.user.id}
-            userEmail={session.user.email || ''}
-            oficina={oficina}
-            onUpdated={(next) => setOficina(next)}
-          />
+          <div className="space-y-8">
+            <WorkshopProfileView
+              userId={session.user.id}
+              userEmail={session.user.email || ''}
+              oficina={oficina}
+              onUpdated={(next) => setOficina(next)}
+            />
+            <div className="border-t border-slate-800 pt-8">
+              <HelpView onRestartTutorial={() => setShowTutorial(true)} />
+            </div>
+          </div>
         )}
       </main>
 
@@ -458,7 +478,7 @@ export default function App() {
           aria-label="Navegação principal"
           className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-[#0f1115]/95 backdrop-blur-md pb-safe"
         >
-          <div className="grid grid-cols-6 h-14 items-center">
+          <div className="grid grid-cols-4 h-14 items-center">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -481,6 +501,8 @@ export default function App() {
           </div>
         </nav>
       )}
+
+      {showTutorial && <TutorialModal onComplete={handleCompleteTutorial} />}
 
       <ConfirmModal
         open={confirmLogoutOpen}

@@ -46,6 +46,7 @@ export interface Oficina {
   cidade: string | null;
   uf: string | null;
   cnpj_cpf?: string | null;
+  tutorial_visto?: boolean;
 }
 
 export interface Cliente {
@@ -67,6 +68,39 @@ export interface Veiculo {
   km: number;
 }
 
+export interface Peca {
+  id: string;
+  user_id: string;
+  nome: string;
+  codigo?: string | null;
+}
+
+export interface HistoricoPreco {
+  id: string;
+  peca_id: string;
+  peca: string;
+  fornecedor_id?: string | null;
+  fornecedor?: string | null;
+  custo_unitario: number;
+  valor_unitario: number;
+  quantidade: number;
+  criado_em: string;
+}
+
+export interface HistoricoVeiculo {
+  id: string;
+  veiculo_id: string;
+  orcamento_id: string;
+  km: number;
+  data_servico: string;
+  tipo: ItemTipo;
+  item: string;
+  area_do_carro: string;
+  defeito: string;
+  quantidade: number;
+  valor_unitario: number;
+}
+
 export interface Orcamento {
   id: string;
   user_id: string;
@@ -80,6 +114,7 @@ export interface Orcamento {
   token?: string | null;
   aprovado_em?: string | null;
   previsao_entrega?: string | null;
+  km?: number | null;
   // Joins opcionais no front
   clientes?: Cliente | null;
   veiculos?: Veiculo | null;
@@ -95,6 +130,9 @@ export interface OrcamentoItem {
   tipo: ItemTipo;
   quantidade: number;
   valor_unitario: number;
+  peca_id?: string | null;
+  custo_unitario?: number | null;
+  fornecedor_id?: string | null;
   urgencia?: 'vermelho' | 'amarelo' | 'verde';
   decisao?: 'pendente' | 'aprovado' | 'recusado';
 }
@@ -124,7 +162,5 @@ export interface DefeitoPersonalizado {
 export type AppTab =
   | 'inicio'
   | 'clientes'
-  | 'fornecedores'
-  | 'servicos'
-  | 'defeitos'
+  | 'catalogo'
   | 'oficina';
