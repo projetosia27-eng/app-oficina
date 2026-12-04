@@ -120,7 +120,14 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   const kmEntrada = orcamento.km ?? veiculo?.km ?? null;
   const kmSaida = orcamento.km_saida ?? null;
   const warrantyText = formatWarrantyText(orcamento.garantia_dias, orcamento.garantia_km);
-  const infoRowCount = 1 + (kmSaida !== null ? 1 : 0) + (warrantyText ? 1 : 0);
+  const dataEntrada = veiculo?.data_entrada || null;
+  const mecanicoResp = veiculo?.mecanico_responsavel?.trim() || null;
+  const infoRowCount =
+    1 +
+    (kmSaida !== null ? 1 : 0) +
+    (dataEntrada ? 1 : 0) +
+    (mecanicoResp ? 1 : 0) +
+    (warrantyText ? 1 : 0);
   const cardH = Math.max(24, 20 + infoRowCount * 4.5);
 
   doc.setFillColor(248, 250, 252);
@@ -164,6 +171,14 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
   if (kmSaida !== null && kmSaida !== undefined) {
     vehY += 4.5;
     doc.text(`Km na entrega: ${formatKm(kmSaida)}`, margin + colW + 7, vehY);
+  }
+  if (dataEntrada) {
+    vehY += 4.5;
+    doc.text(`Entrada na oficina: ${formatDateBR(dataEntrada)}`, margin + colW + 7, vehY);
+  }
+  if (mecanicoResp) {
+    vehY += 4.5;
+    doc.text(`Mecânico: ${mecanicoResp}`, margin + colW + 7, vehY);
   }
   if (warrantyText) {
     vehY += 4.5;

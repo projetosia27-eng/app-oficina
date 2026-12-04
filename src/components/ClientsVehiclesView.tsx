@@ -17,6 +17,7 @@ import {
   formatDateBR,
   formatKm,
   formatPlacaDisplay,
+  getTodayDateInput,
   normalizePlaca,
 } from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
@@ -68,6 +69,8 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
   const [vModelo, setVModelo] = useState('');
   const [vAno, setVAno] = useState(String(new Date().getFullYear()));
   const [vKm, setVKm] = useState('');
+  const [vDataEntrada, setVDataEntrada] = useState(getTodayDateInput);
+  const [vMecanico, setVMecanico] = useState('');
   const [savingVehicle, setSavingVehicle] = useState(false);
 
   // Exclusão
@@ -79,6 +82,15 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
     () => Object.fromEntries(clientes.map((c) => [c.id, c])),
     [clientes]
   );
+
+  const mechanicSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    veiculos.forEach((v) => {
+      const m = v.mecanico_responsavel?.trim();
+      if (m) set.add(m);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [veiculos]);
 
   const openNewClient = () => {
     setEditingClient(null);
@@ -145,6 +157,8 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
     setVModelo('');
     setVAno(String(new Date().getFullYear()));
     setVKm('');
+    setVDataEntrada(getTodayDateInput());
+    setVMecanico('');
     setErrorMsg(null);
     setVehicleModalOpen(true);
   };
@@ -157,6 +171,8 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
     setVModelo(v.modelo);
     setVAno(String(v.ano || ''));
     setVKm(String(v.km || ''));
+    setVDataEntrada(v.data_entrada ? v.data_entrada.slice(0, 10) : getTodayDateInput());
+    setVMecanico(v.mecanico_responsavel || '');
     setErrorMsg(null);
     setVehicleModalOpen(true);
   };
@@ -183,6 +199,8 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
         modelo: vModelo.trim(),
         ano: Number(vAno) || new Date().getFullYear(),
         km: Number(vKm) || 0,
+        data_entrada: vDataEntrada || null,
+        mecanico_responsavel: vMecanico.trim() || null,
       };
       if (editingVehicle) {
         const { error } = await supabase
@@ -257,12 +275,14 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
     return veiculos.filter((v) => {
       if (!q) return true;
       const owner = clientMap[v.cliente_id]?.nome.toLowerCase() || '';
+      const mec = (v.mecanico_responsavel || '').toLowerCase();
       return (
         v.placa.toLowerCase().includes(q) ||
         formatPlacaDisplay(v.placa).toLowerCase().includes(q) ||
         v.marca.toLowerCase().includes(q) ||
         v.modelo.toLowerCase().includes(q) ||
-        owner.includes(q)
+        owner.includes(q) ||
+        mec.includes(q)
       );
     });
   }, [veiculos, search, clientMap]);
@@ -364,7 +384,7 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
           onChange={(e) => setSearch(e.target.value)}
           placeholder={
             subTab === 'veiculos'
-              ? 'Buscar por placa, marca, modelo ou dono...'
+              ? 'Buscar por placa, carro, dono ou mecânico...'
               : 'Buscar por nome, telefone ou e-mail...'
           }
           className="w-full min-h-[50px] rounded-xl border border-slate-800 bg-[#181c23] pl-12 pr-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
@@ -419,6 +439,23 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                           {qCount} {qCount === 1 ? 'orçamento' : 'orçamentos'}
                         </span>
                       </div>
+                      {(v.data_entrada || v.mecanico_responsavel) && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                          {v.data_entrada && (
+                            <span className="font-mono-num">
+                              Entrada: {formatDateBR(v.data_entrada)}
+                            </span>
+                          )}
+                          {v.data_entrada && v.mecanico_responsavel && (
+                            <span aria-hidden="true" className="text-slate-500">·</span>
+                          )}
+                          {v.mecanico_responsavel && (
+                            <span className="text-orange-300 font-semibold">
+                              Mec.: {v.mecanico_responsavel}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 text-orange-400 shrink-0">
                       <History className="h-4 w-4" />
@@ -550,6 +587,12 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                 <p className="text-xs text-slate-400 mt-0.5">
                   Proprietário: {clientMap[historyVehicle.cliente_id]?.nome || '-'} ·{' '}
                   {formatKm(historyVehicle.km)}
+                  {historyVehicle.data_entrada
+                    ? ` · Entrada: ${formatDateBR(historyVehicle.data_entrada)}`
+                    : ''}
+                  {historyVehicle.mecanico_responsavel
+                    ? ` · Mec.: ${historyVehicle.mecanico_responsavel}`
+                    : ''}
                 </p>
               </div>
               <button
@@ -861,6 +904,38 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                     placeholder="85000"
                     className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-slate-100 focus:border-orange-500 focus:outline-none"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                    Data de entrada na oficina
+                  </label>
+                  <input
+                    type="date"
+                    value={vDataEntrada}
+                    onChange={(e) => setVDataEntrada(e.target.value)}
+                    className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-base font-mono-num text-slate-100 focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                    Mecânico responsável
+                  </label>
+                  <input
+                    type="text"
+                    list="mecanicos-oficina-list"
+                    value={vMecanico}
+                    onChange={(e) => setVMecanico(e.target.value)}
+                    placeholder="Ex.: Carlos"
+                    className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                  />
+                  <datalist id="mecanicos-oficina-list">
+                    {mechanicSuggestions.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
                 </div>
               </div>
 

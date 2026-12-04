@@ -867,6 +867,7 @@ export default function App() {
                 orcamentos={orcamentos}
                 onOpenQuoteById={openQuoteById}
                 onCreateNew={() => openNewQuote()}
+                onRefresh={loadAllData}
               />
             ) : inicioSubTab === 'quadro' ? (
               <WorkshopBoardView

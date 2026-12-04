@@ -37,6 +37,7 @@ import type {
   Pagamento,
 } from '../types';
 import { DashboardFinanceView } from './DashboardFinanceView';
+import { PartsArrivalCard } from './PartsArrivalCard';
 
 interface DashboardPanelViewProps {
   userId: string;
@@ -44,6 +45,7 @@ interface DashboardPanelViewProps {
   orcamentos: Orcamento[];
   onOpenQuoteById: (orcamentoId: string) => void;
   onCreateNew: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 const APPROVED_STATUSES = new Set([
@@ -67,6 +69,7 @@ export const DashboardPanelView: React.FC<DashboardPanelViewProps> = ({
   orcamentos,
   onOpenQuoteById,
   onCreateNew,
+  onRefresh,
 }) => {
   const [subView, setSubView] = useState<'visao' | 'financeiro'>('visao');
   const [period, setPeriod] = useState<DashboardPeriod>('mes');
@@ -541,6 +544,17 @@ export const DashboardPanelView: React.FC<DashboardPanelViewProps> = ({
               </span>
             </div>
           )}
+
+          {/* Card Controle de Chegada de Peças (exibido quando há peças pedidas ou que chegaram) */}
+          <PartsArrivalCard
+            orcamentos={orcamentos}
+            variant="dashboard"
+            onOpenQuoteById={onOpenQuoteById}
+            onRefresh={async () => {
+              await onRefresh();
+              await loadPanelData();
+            }}
+          />
 
           {/* Gráfico comparativo 6 meses + Atenção */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

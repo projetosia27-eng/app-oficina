@@ -16,6 +16,7 @@ import {
   formatBRL,
   formatPlacaDisplay,
   formatPrevisaoEntregaBR,
+  formatShortDateBR,
   isPrevisaoAtrasada,
 } from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
@@ -25,6 +26,7 @@ import type {
   OrcamentoStatus,
 } from '../types';
 import { DeliveryKmModal } from './DeliveryKmModal';
+import { PartsArrivalCard } from './PartsArrivalCard';
 
 interface WorkshopBoardViewProps {
   userId: string;
@@ -164,14 +166,17 @@ export const WorkshopBoardView: React.FC<WorkshopBoardViewProps> = ({
       const placaDash = formatPlacaDisplay(r.placa).toLowerCase();
       const carro = `${r.marca || ''} ${r.modelo || ''}`.toLowerCase();
       const cliente = (r.cliente || '').toLowerCase();
+      const fullOrc = orcMap.get(r.orcamento_id);
+      const mecanico = (fullOrc?.veiculos?.mecanico_responsavel || '').toLowerCase();
       return (
         placa.includes(q) ||
         placaDash.includes(q) ||
         carro.includes(q) ||
-        cliente.includes(q)
+        cliente.includes(q) ||
+        mecanico.includes(q)
       );
     });
-  }, [resumos, plateSearch]);
+  }, [resumos, plateSearch, orcMap]);
 
   const groupedByColumn = useMemo(() => {
     const map: Record<string, OrcamentoResumoView[]> = {};
@@ -254,6 +259,12 @@ export const WorkshopBoardView: React.FC<WorkshopBoardViewProps> = ({
       displayValor,
       Number(card.recebido) || 0
     );
+    const fullOrc = orcMap.get(card.orcamento_id);
+    const dataEntrada = fullOrc?.veiculos?.data_entrada || null;
+    const mecanicoResp = fullOrc?.veiculos?.mecanico_responsavel?.trim() || null;
+    const items = fullOrc?.orcamento_itens || [];
+    const arrivedItems = items.filter((i) => i.tipo === 'peca' && i.peca_status === 'chegou');
+    const orderedItems = items.filter((i) => i.tipo === 'peca' && i.peca_status === 'pedida');
     const isAdvancing = advancingId === card.orcamento_id;
 
     return (
@@ -291,6 +302,36 @@ export const WorkshopBoardView: React.FC<WorkshopBoardViewProps> = ({
             </p>
             <p className="text-xs text-slate-400 truncate">{card.cliente}</p>
           </div>
+
+          {(dataEntrada || mecanicoResp) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
+              {dataEntrada && (
+                <span className="font-mono-num text-slate-400">
+                  Ent.: {formatShortDateBR(dataEntrada)}
+                </span>
+              )}
+              {dataEntrada && mecanicoResp && (
+                <span aria-hidden="true" className="text-slate-600">·</span>
+              )}
+              {mecanicoResp && (
+                <span className="font-semibold text-orange-300 truncate">
+                  Mec.: {mecanicoResp}
+                </span>
+              )}
+            </div>
+          )}
+
+          {arrivedItems.length > 0 ? (
+            <p className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-bold text-emerald-300 truncate">
+              ✓ Peça chegou: {arrivedItems[0].descricao}
+              {arrivedItems.length > 1 ? ` (+${arrivedItems.length - 1})` : ''}
+            </p>
+          ) : orderedItems.length > 0 ? (
+            <p className="text-[11px] font-semibold text-amber-300 truncate">
+              {orderedItems.length}{' '}
+              {orderedItems.length === 1 ? 'peça pedida' : 'peças pedidas'}
+            </p>
+          ) : null}
 
           {previsaoFmt && (
             <div
@@ -358,11 +399,21 @@ export const WorkshopBoardView: React.FC<WorkshopBoardViewProps> = ({
             type="search"
             value={plateSearch}
             onChange={(e) => setPlateSearch(e.target.value)}
-            placeholder="Buscar por placa..."
+            placeholder="Buscar placa, carro ou mecânico..."
             className="w-full min-h-[46px] rounded-xl border border-slate-800 bg-[#181c23] pl-10 pr-4 text-sm text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
           />
         </div>
       </div>
+
+      <PartsArrivalCard
+        orcamentos={orcamentos}
+        variant="board"
+        onOpenQuoteById={onOpenQuoteById}
+        onRefresh={async () => {
+          await onRefresh();
+          await loadBoardData();
+        }}
+      />
 
       {errorMsg && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm text-red-200">

@@ -49,6 +49,12 @@ export function formatSupabaseError(error: unknown): string {
   if (lower.includes('relation') && lower.includes('does not exist')) {
     return 'Tabela não encontrada no banco de dados. Contate o suporte técnico.';
   }
+  if (
+    (lower.includes('column') && lower.includes('does not exist')) ||
+    lower.includes('could not find the')
+  ) {
+    return 'O banco de dados precisa receber a atualização SQL das novas colunas.';
+  }
   if (lower.includes('bucket not found')) {
     return 'Pasta de armazenamento de arquivos não encontrada no servidor.';
   }

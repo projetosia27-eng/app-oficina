@@ -66,6 +66,8 @@ export interface Veiculo {
   modelo: string;
   ano: number;
   km: number;
+  data_entrada?: string | null;
+  mecanico_responsavel?: string | null;
 }
 
 export interface Peca {
@@ -185,6 +187,8 @@ export interface Orcamento {
   orcamento_itens?: OrcamentoItem[];
 }
 
+export type PecaPedidoStatus = 'nao_pedida' | 'pedida' | 'chegou' | 'entregue';
+
 export interface OrcamentoItem {
   id: string;
   orcamento_id: string;
@@ -199,6 +203,9 @@ export interface OrcamentoItem {
   fornecedor_id?: string | null;
   urgencia?: 'vermelho' | 'amarelo' | 'verde';
   decisao?: 'pendente' | 'aprovado' | 'recusado';
+  peca_status?: PecaPedidoStatus | null;
+  peca_pedida_em?: string | null;
+  peca_chegou_em?: string | null;
 }
 
 export interface Fornecedor {

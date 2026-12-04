@@ -14,12 +14,15 @@ import {
   Link2,
   Mail,
   MessageCircle,
+  Package,
+  PackageCheck,
   Plus,
   Search,
   Send,
   Share2,
   ShieldCheck,
   Trash2,
+  UserCheck,
   Wrench,
   X,
 } from 'lucide-react';
@@ -46,6 +49,8 @@ import {
   formatKm,
   formatPlacaDisplay,
   formatPrevisaoEntregaBR,
+  formatShortDateBR,
+  getTodayDateInput,
   getUrgencyInfo,
   groupItemsByDefect,
   isoToDateTimeLocalInput,
@@ -66,6 +71,7 @@ import type {
   OrcamentoItem,
   OrcamentoStatus,
   OrcamentoStatusHist,
+  PecaPedidoStatus,
   ServicoPadrao,
   Veiculo,
   VeiculoKmHist,
@@ -181,6 +187,17 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   const [qvModelo, setQvModelo] = useState('');
   const [qvAno, setQvAno] = useState(String(new Date().getFullYear()));
   const [qvKm, setQvKm] = useState('');
+  const [qvDataEntrada, setQvDataEntrada] = useState(getTodayDateInput);
+  const [qvMecanico, setQvMecanico] = useState('');
+
+  const [vDataEntrada, setVDataEntrada] = useState(
+    () =>
+      initialOrcamento?.veiculos?.data_entrada?.slice(0, 10) ||
+      getTodayDateInput()
+  );
+  const [vMecanicoResponsavel, setVMecanicoResponsavel] = useState(
+    () => initialOrcamento?.veiculos?.mecanico_responsavel || ''
+  );
 
   // Passo 2 & 3: Itens & Notas
   const [items, setItems] = useState<OrcamentoItem[]>(
@@ -261,6 +278,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
 
   const [stdPickerOpen, setStdPickerOpen] = useState(false);
   const [quoteSupplierItem, setQuoteSupplierItem] = useState<OrcamentoItem | null>(null);
+  const [markOrderedOnWhatsApp, setMarkOrderedOnWhatsApp] = useState(false);
   const [customSupplierPhone, setCustomSupplierPhone] = useState('');
   const [deleteItemTarget, setDeleteItemTarget] = useState<OrcamentoItem | null>(null);
 
@@ -346,6 +364,24 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     () => veiculos.find((v) => v.id === veiculoId) || initialOrcamento?.veiculos || null,
     [veiculos, veiculoId, initialOrcamento]
   );
+
+  const mechanicSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    veiculos.forEach((v) => {
+      const m = v.mecanico_responsavel?.trim();
+      if (m) set.add(m);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [veiculos]);
+
+  useEffect(() => {
+    if (!veiculoId) return;
+    const found = veiculos.find((v) => v.id === veiculoId) || initialOrcamento?.veiculos;
+    if (found) {
+      setVDataEntrada(found.data_entrada ? found.data_entrada.slice(0, 10) : getTodayDateInput());
+      setVMecanicoResponsavel(found.mecanico_responsavel || '');
+    }
+  }, [veiculoId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clientVehicles = useMemo(
     () => veiculos.filter((v) => v.cliente_id === clienteId),
@@ -489,6 +525,25 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       }
     }
 
+    // Atualiza data de entrada e mecânico responsável no cadastro do veículo
+    if (veiculoId) {
+      const currentEntry = selectedVeiculo?.data_entrada?.slice(0, 10) || '';
+      const currentMec = selectedVeiculo?.mecanico_responsavel || '';
+      const nextEntry = vDataEntrada || '';
+      const nextMec = vMecanicoResponsavel.trim();
+      if (nextEntry !== currentEntry || nextMec !== currentMec) {
+        const { error: vehErr } = await supabase
+          .from('veiculos')
+          .update({
+            data_entrada: nextEntry || null,
+            mecanico_responsavel: nextMec || null,
+          })
+          .eq('id', veiculoId)
+          .eq('user_id', userId);
+        if (vehErr) throw vehErr;
+      }
+    }
+
     if (!orcamentoId) {
       await onSaved();
     }
@@ -549,17 +604,23 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           modelo: qvModelo.trim(),
           ano: Number(qvAno) || new Date().getFullYear(),
           km: Number(qvKm) || 0,
+          data_entrada: qvDataEntrada || null,
+          mecanico_responsavel: qvMecanico.trim() || null,
         })
         .select()
         .single();
       if (error) throw error;
       await onSaved();
       setVeiculoId(data.id);
+      setVDataEntrada(data.data_entrada ? String(data.data_entrada).slice(0, 10) : getTodayDateInput());
+      setVMecanicoResponsavel(data.mecanico_responsavel || '');
       setQuickVehicleOpen(false);
       setQvPlaca('');
       setQvMarca('');
       setQvModelo('');
       setQvKm('');
+      setQvDataEntrada(getTodayDateInput());
+      setQvMecanico('');
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
     } finally {
@@ -789,6 +850,44 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     try {
       const { error } = await supabase.from('orcamento_itens').update(patch).eq('id', id);
       if (error) throw error;
+    } catch (err) {
+      setErrorMsg(formatSupabaseError(err));
+    }
+  };
+
+  const handleUpdatePartOrderStatus = async (
+    item: OrcamentoItem,
+    nextStatus: PecaPedidoStatus
+  ) => {
+    if (!supabase) return;
+    setErrorMsg(null);
+    const nowIso = new Date().toISOString();
+    const patch: Partial<OrcamentoItem> = {
+      peca_status: nextStatus,
+    };
+    if (nextStatus === 'pedida') {
+      patch.peca_pedida_em = nowIso;
+      patch.peca_chegou_em = null;
+    } else if (nextStatus === 'chegou') {
+      patch.peca_chegou_em = nowIso;
+    } else if (nextStatus === 'nao_pedida') {
+      patch.peca_pedida_em = null;
+      patch.peca_chegou_em = null;
+    }
+
+    updateItemLocal(item.id, patch);
+    try {
+      const { error } = await supabase.from('orcamento_itens').update(patch).eq('id', item.id);
+      if (error) throw error;
+      await onSaved();
+      if (nextStatus === 'pedida') {
+        showToast(`Peça "${item.descricao}" marcada como pedida!`);
+      } else if (nextStatus === 'chegou') {
+        const placaTxt = selectedVeiculo ? formatPlacaDisplay(selectedVeiculo.placa) : 'este carro';
+        showToast(`Peça chegou! Identificada para ${placaTxt}.`);
+      } else if (nextStatus === 'entregue') {
+        showToast('Peça confirmada no carro!');
+      }
     } catch (err) {
       setErrorMsg(formatSupabaseError(err));
     }
@@ -1516,6 +1615,32 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                       className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
                     />
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                        Data de entrada na oficina
+                      </label>
+                      <input
+                        type="date"
+                        value={qvDataEntrada}
+                        onChange={(e) => setQvDataEntrada(e.target.value)}
+                        className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-sm font-mono-num text-white focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                        Mecânico responsável
+                      </label>
+                      <input
+                        type="text"
+                        list="editor-mecanicos-list"
+                        value={qvMecanico}
+                        onChange={(e) => setQvMecanico(e.target.value)}
+                        placeholder="Ex.: Carlos"
+                        className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -1638,6 +1763,47 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                   </p>
                 </div>
               )}
+
+              <div className="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="orcamento-data-entrada"
+                    className="block text-xs font-semibold text-slate-300 mb-1.5"
+                  >
+                    Data que o veículo entrou na oficina
+                  </label>
+                  <input
+                    id="orcamento-data-entrada"
+                    type="date"
+                    value={vDataEntrada}
+                    onChange={(e) => setVDataEntrada(e.target.value)}
+                    className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-sm font-mono-num text-white focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="orcamento-mecanico-responsavel"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-1.5"
+                  >
+                    <UserCheck className="h-3.5 w-3.5 text-orange-400" />
+                    <span>Mecânico responsável</span>
+                  </label>
+                  <input
+                    id="orcamento-mecanico-responsavel"
+                    type="text"
+                    list="editor-mecanicos-list"
+                    value={vMecanicoResponsavel}
+                    onChange={(e) => setVMecanicoResponsavel(e.target.value)}
+                    placeholder="Ex.: Carlos"
+                    className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-sm text-white placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                  />
+                  <datalist id="editor-mecanicos-list">
+                    {mechanicSuggestions.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
             </div>
           )}
 
@@ -1844,19 +2010,118 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                         </div>
                       </div>
 
-                      {isPeca && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCustomSupplierPhone('');
-                            setQuoteSupplierItem(item);
-                          }}
-                          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-bold text-emerald-300 hover:bg-emerald-500/20 active:scale-[0.98] transition"
-                        >
-                          <MessageCircle className="h-4 w-4" />
-                          <span>Pedir cotação desta peça no WhatsApp</span>
-                        </button>
-                      )}
+                      {isPeca && (() => {
+                        const pecaStatus: PecaPedidoStatus = item.peca_status || 'nao_pedida';
+                        const carroLabel = selectedVeiculo
+                          ? `${formatPlacaDisplay(selectedVeiculo.placa)} · ${selectedVeiculo.marca} ${selectedVeiculo.modelo}`.trim()
+                          : 'Este veículo';
+
+                        return (
+                          <div className="space-y-2 pt-1">
+                            {pecaStatus === 'chegou' && (
+                              <div className="rounded-xl border border-emerald-500/45 bg-emerald-500/15 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                                    <PackageCheck className="h-4 w-4 shrink-0" />
+                                    <span>Peça chegou! — Para {carroLabel}</span>
+                                  </p>
+                                  {vMecanicoResponsavel.trim() && (
+                                    <p className="text-[11px] text-emerald-200/80 mt-0.5">
+                                      Mecânico responsável: {vMecanicoResponsavel.trim()}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePartOrderStatus(item, 'entregue')}
+                                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500 shrink-0"
+                                >
+                                  <Check className="h-4 w-4" />
+                                  <span>Confirmar no carro</span>
+                                </button>
+                              </div>
+                            )}
+
+                            {pecaStatus === 'pedida' && (
+                              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                                    <Package className="h-4 w-4 shrink-0" />
+                                    <span>
+                                      Peça pedida
+                                      {item.peca_pedida_em
+                                        ? ` em ${formatShortDateBR(item.peca_pedida_em)}`
+                                        : ''}{' '}
+                                      — aguardando entrega
+                                    </span>
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdatePartOrderStatus(item, 'nao_pedida')}
+                                    className="min-h-[40px] rounded-xl border border-slate-700 px-3 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                                  >
+                                    Desfazer
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdatePartOrderStatus(item, 'chegou')}
+                                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500"
+                                  >
+                                    <PackageCheck className="h-4 w-4" />
+                                    <span>Peça chegou!</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {pecaStatus === 'entregue' && (
+                              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#181c23] px-3 py-2 text-xs">
+                                <span className="text-emerald-400 font-semibold flex items-center gap-1.5">
+                                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                  <span>Peça recebida e entregue no carro</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePartOrderStatus(item, 'nao_pedida')}
+                                  className="text-slate-400 hover:text-slate-200 font-semibold"
+                                >
+                                  Reabrir
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {pecaStatus === 'nao_pedida' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePartOrderStatus(item, 'pedida')}
+                                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-500/20 active:scale-[0.98] transition"
+                                >
+                                  <Package className="h-4 w-4" />
+                                  <span>Marcar como pedida</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomSupplierPhone('');
+                                  setMarkOrderedOnWhatsApp(false);
+                                  setQuoteSupplierItem(item);
+                                }}
+                                className={`${
+                                  pecaStatus === 'nao_pedida' ? '' : 'sm:col-span-2'
+                                } w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-xs sm:text-sm font-bold text-emerald-300 hover:bg-emerald-500/20 active:scale-[0.98] transition`}
+                              >
+                                <MessageCircle className="h-4 w-4" />
+                                <span>Pedir cotação no WhatsApp</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 };
@@ -2315,6 +2580,72 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                         Só salvar
                       </button>
                     </div>
+
+                    {/* Peças deste orçamento com pedido em andamento */}
+                    {items.some(
+                      (i) =>
+                        i.tipo === 'peca' &&
+                        (i.peca_status === 'pedida' || i.peca_status === 'chegou')
+                    ) && (
+                      <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-400">
+                          <Package className="h-4 w-4 text-orange-400" />
+                          <span>Peças deste veículo</span>
+                        </div>
+                        <div className="space-y-2">
+                          {items
+                            .filter(
+                              (i) =>
+                                i.tipo === 'peca' &&
+                                (i.peca_status === 'pedida' || i.peca_status === 'chegou')
+                            )
+                            .map((part) => (
+                              <div
+                                key={part.id}
+                                className={`rounded-xl border px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                                  part.peca_status === 'chegou'
+                                    ? 'border-emerald-500/45 bg-emerald-500/10'
+                                    : 'border-amber-500/35 bg-[#0f1115]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs sm:text-sm font-bold text-white truncate">
+                                    {part.quantidade}x {part.descricao}
+                                  </p>
+                                  <p
+                                    className={`text-[11px] font-semibold ${
+                                      part.peca_status === 'chegou'
+                                        ? 'text-emerald-300'
+                                        : 'text-amber-300'
+                                    }`}
+                                  >
+                                    {part.peca_status === 'chegou'
+                                      ? '✓ Peça chegou para este carro'
+                                      : 'Aguardando chegada da peça'}
+                                  </p>
+                                </div>
+                                {part.peca_status === 'pedida' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdatePartOrderStatus(part, 'chegou')}
+                                    className="min-h-[40px] rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500 shrink-0"
+                                  >
+                                    Peça chegou!
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdatePartOrderStatus(part, 'entregue')}
+                                    className="min-h-[40px] rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500 shrink-0"
+                                  >
+                                    Confirmar no carro
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Histórico do orçamento */}
                     <div className="pt-3 border-t border-slate-800 space-y-2.5">
@@ -3002,6 +3333,21 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {quoteSupplierItem.peca_status !== 'pedida' &&
+                quoteSupplierItem.peca_status !== 'chegou' && (
+                  <label className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={markOrderedOnWhatsApp}
+                      onChange={(e) => setMarkOrderedOnWhatsApp(e.target.checked)}
+                      className="h-5 w-5 rounded accent-orange-500 shrink-0"
+                    />
+                    <span className="text-xs font-semibold text-amber-200">
+                      Também marcar esta peça como <strong>pedida</strong> ao abrir o WhatsApp
+                    </span>
+                  </label>
+                )}
+
               {fornecedores.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-slate-400">
@@ -3021,7 +3367,13 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => setQuoteSupplierItem(null)}
+                        onClick={() => {
+                          const target = quoteSupplierItem;
+                          if (markOrderedOnWhatsApp) {
+                            handleUpdatePartOrderStatus(target, 'pedida');
+                          }
+                          setQuoteSupplierItem(null);
+                        }}
                         className="min-h-[58px] rounded-xl border border-slate-800 bg-[#0f1115] px-4 py-3 flex items-center justify-between gap-3 hover:border-emerald-500 transition"
                       >
                         <div className="min-w-0">
@@ -3062,7 +3414,13 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                     })}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => setQuoteSupplierItem(null)}
+                    onClick={() => {
+                      const target = quoteSupplierItem;
+                      if (markOrderedOnWhatsApp) {
+                        handleUpdatePartOrderStatus(target, 'pedida');
+                      }
+                      setQuoteSupplierItem(null);
+                    }}
                     className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-500"
                   >
                     <MessageCircle className="h-4 w-4" />

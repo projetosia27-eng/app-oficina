@@ -24,14 +24,34 @@ export function formatBRL(value: number | string | null | undefined): string {
   });
 }
 
+export function getTodayDateInput(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function formatDateBR(isoDate: string | null | undefined): string {
   if (!isoDate) return '-';
-  const d = new Date(isoDate);
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? `${isoDate}T12:00:00` : isoDate;
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return '-';
   return d.toLocaleDateString('pt-BR', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
+  });
+}
+
+export function formatShortDateBR(isoDate: string | null | undefined): string {
+  if (!isoDate) return '-';
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? `${isoDate}T12:00:00` : isoDate;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
   });
 }
 

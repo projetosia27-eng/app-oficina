@@ -62,11 +62,13 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
       const placaDash = formatPlacaDisplay(orc.veiculos?.placa).toLowerCase();
       const modelo = `${orc.veiculos?.marca || ''} ${orc.veiculos?.modelo || ''}`.toLowerCase();
       const cliente = (orc.clientes?.nome || '').toLowerCase();
+      const mecanico = (orc.veiculos?.mecanico_responsavel || '').toLowerCase();
       return (
         placa.includes(q) ||
         placaDash.includes(q) ||
         modelo.includes(q) ||
-        cliente.includes(q)
+        cliente.includes(q) ||
+        mecanico.includes(q)
       );
     });
 
@@ -306,6 +308,30 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                       <p className="text-sm text-slate-300 truncate font-medium">
                         {orc.clientes?.nome || 'Cliente não informado'}
                       </p>
+
+                      {(orc.veiculos?.mecanico_responsavel || orc.veiculos?.data_entrada) && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                          {orc.veiculos?.data_entrada && (
+                            <span className="font-mono-num">
+                              Entrada: {formatDateBR(orc.veiculos.data_entrada)}
+                            </span>
+                          )}
+                          {orc.veiculos?.data_entrada && orc.veiculos?.mecanico_responsavel && (
+                            <span aria-hidden="true">·</span>
+                          )}
+                          {orc.veiculos?.mecanico_responsavel && (
+                            <span className="text-slate-200 font-semibold">
+                              Mec.: {orc.veiculos.mecanico_responsavel}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {items.some((i) => i.tipo === 'peca' && i.peca_status === 'chegou') && (
+                        <p className="text-xs font-bold text-emerald-400">
+                          ✓ Peça chegou para este carro
+                        </p>
+                      )}
 
                       {previsaoFmt && (
                         <div
