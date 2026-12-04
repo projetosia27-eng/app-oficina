@@ -5,12 +5,21 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Building2,
   CheckCircle2,
   Save,
   Trash2,
   Upload,
+  Vibrate,
+  Volume2,
 } from 'lucide-react';
+import {
+  loadNotificationPrefs,
+  playNotificationChime,
+  saveNotificationPrefs,
+  triggerNotificationVibration,
+} from '../lib/notifications';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Oficina } from '../types';
 import { ConfirmModal } from './ConfirmModal';
@@ -83,8 +92,33 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
 
+  const [notifSound, setNotifSound] = useState<boolean>(
+    () => loadNotificationPrefs().sound
+  );
+  const [notifVibrate, setNotifVibrate] = useState<boolean>(
+    () => loadNotificationPrefs().vibrate
+  );
+
   const numeroInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleToggleSound = () => {
+    const next = !notifSound;
+    setNotifSound(next);
+    saveNotificationPrefs({ sound: next, vibrate: notifVibrate });
+    if (next) {
+      playNotificationChime();
+    }
+  };
+
+  const handleToggleVibrate = () => {
+    const next = !notifVibrate;
+    setNotifVibrate(next);
+    saveNotificationPrefs({ sound: notifSound, vibrate: next });
+    if (next) {
+      triggerNotificationVibration();
+    }
+  };
 
   useEffect(() => {
     const loadOficina = async () => {
@@ -564,6 +598,81 @@ export const WorkshopProfileView: React.FC<WorkshopProfileViewProps> = ({
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Preferências de Notificações no aparelho */}
+      <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-5 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/15 text-orange-400 shrink-0">
+            <Bell className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">Notificações</h3>
+            <p className="text-xs text-slate-400">
+              Preferências salvas neste aparelho para avisos em tempo real.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notifSound}
+            onClick={handleToggleSound}
+            className="min-h-[56px] rounded-xl border border-slate-800 bg-[#0f1115] px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-slate-700 transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Volume2 className="h-5 w-5 text-orange-400 shrink-0" />
+              <div>
+                <p className="text-sm font-bold text-white">Som</p>
+                <p className="text-xs text-slate-400">
+                  {notifSound ? 'Ligado' : 'Desligado'}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                notifSound ? 'bg-orange-500' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                  notifSound ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notifVibrate}
+            onClick={handleToggleVibrate}
+            className="min-h-[56px] rounded-xl border border-slate-800 bg-[#0f1115] px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-slate-700 transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Vibrate className="h-5 w-5 text-orange-400 shrink-0" />
+              <div>
+                <p className="text-sm font-bold text-white">Vibração</p>
+                <p className="text-xs text-slate-400">
+                  {notifVibrate ? 'Ligada' : 'Desligada'}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                notifVibrate ? 'bg-orange-500' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                  notifVibrate ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
+        </div>
       </div>
 
       <ConfirmModal

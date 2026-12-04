@@ -9,6 +9,7 @@ import {
   formatKm,
   formatPlacaDisplay,
   formatPrevisaoEntregaBR,
+  formatWarrantyText,
   groupItemsByDefect,
 } from './formatters';
 
@@ -116,10 +117,16 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
 
   // Dados do Cliente e Veículo (2 colunas)
   const colW = (contentWidth - 4) / 2;
+  const kmEntrada = orcamento.km ?? veiculo?.km ?? null;
+  const kmSaida = orcamento.km_saida ?? null;
+  const warrantyText = formatWarrantyText(orcamento.garantia_dias, orcamento.garantia_km);
+  const infoRowCount = 1 + (kmSaida !== null ? 1 : 0) + (warrantyText ? 1 : 0);
+  const cardH = Math.max(24, 20 + infoRowCount * 4.5);
+
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(margin, y, colW, 24, 2, 2, 'FD');
-  doc.roundedRect(margin + colW + 4, y, colW, 24, 2, 2, 'FD');
+  doc.roundedRect(margin, y, colW, cardH, 2, 2, 'FD');
+  doc.roundedRect(margin + colW + 4, y, colW, cardH, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
@@ -148,9 +155,24 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     margin + colW + 7,
     y + 16.5
   );
-  doc.text(`Quilometragem: ${formatKm(veiculo?.km)}`, margin + colW + 7, y + 21);
+  let vehY = y + 21;
+  doc.text(
+    `Km na entrada: ${kmEntrada !== null && kmEntrada !== undefined ? formatKm(kmEntrada) : '-'}`,
+    margin + colW + 7,
+    vehY
+  );
+  if (kmSaida !== null && kmSaida !== undefined) {
+    vehY += 4.5;
+    doc.text(`Km na entrega: ${formatKm(kmSaida)}`, margin + colW + 7, vehY);
+  }
+  if (warrantyText) {
+    vehY += 4.5;
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(5, 150, 105);
+    doc.text(`Garantia: ${warrantyText}`, margin + colW + 7, vehY);
+  }
 
-  y += 29;
+  y += cardH + 5;
 
   if (onlyApproved && orcamento.previsao_entrega) {
     const previsaoFmt = formatPrevisaoEntregaBR(orcamento.previsao_entrega);

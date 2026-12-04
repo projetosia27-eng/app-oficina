@@ -5,6 +5,7 @@ import type {
   Orcamento,
   OrcamentoItem,
   OrcamentoStatus,
+  PagamentoForma,
   Veiculo,
 } from '../types';
 
@@ -573,3 +574,87 @@ export function buildStatusUpdateWhatsAppUrl(params: {
 
   return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+export const PAYMENT_METHODS: { value: PagamentoForma; label: string }[] = [
+  { value: 'pix', label: 'Pix' },
+  { value: 'dinheiro', label: 'Dinheiro' },
+  { value: 'cartao_debito', label: 'Cartão débito' },
+  { value: 'cartao_credito', label: 'Cartão crédito' },
+  { value: 'transferencia', label: 'Transferência' },
+  { value: 'outro', label: 'Outro' },
+];
+
+export function getPaymentMethodLabel(forma: PagamentoForma | string): string {
+  return PAYMENT_METHODS.find((m) => m.value === forma)?.label || forma;
+}
+
+export function formatWarrantyText(
+  garantiaDias: number | null | undefined,
+  garantiaKm: number | null | undefined
+): string {
+  const parts: string[] = [];
+  if (garantiaDias && garantiaDias > 0) {
+    parts.push(`${garantiaDias} ${garantiaDias === 1 ? 'dia' : 'dias'}`);
+  }
+  if (garantiaKm && garantiaKm > 0) {
+    parts.push(formatKm(garantiaKm));
+  }
+  return parts.join(' ou ');
+}
+
+export type DashboardPeriod = 'hoje' | '7dias' | 'mes' | 'ano';
+
+export function getPeriodDateRange(period: DashboardPeriod): { start: Date; end: Date } {
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  let start: Date;
+
+  switch (period) {
+    case 'hoje':
+      start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      break;
+    case '7dias':
+      start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+      break;
+    case 'ano':
+      start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+      break;
+    case 'mes':
+    default:
+      start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      break;
+  }
+
+  return { start, end };
+}
+
+export function isIsoInRange(iso: string | null | undefined, start: Date, end: Date): boolean {
+  if (!iso) return false;
+  // For YYYY-MM-DD date strings (like pago_em), parse in local time midday to avoid timezone shift
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T12:00:00` : iso;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return false;
+  return d >= start && d <= end;
+}
+
+export function formatRelativeTimeBR(isoDate: string | null | undefined): string {
+  if (!isoDate) return '';
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return '';
+
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSeconds < 60) return 'agora mesmo';
+
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `há ${diffMinutes} min`;
+
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `há ${diffHours} h`;
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'ontem';
+  if (diffDays < 30) return `há ${diffDays} dias`;
+
+  return formatDateBR(isoDate);
+}
+

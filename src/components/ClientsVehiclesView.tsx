@@ -22,6 +22,7 @@ import {
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Cliente, Orcamento, Veiculo } from '../types';
 import { ConfirmModal } from './ConfirmModal';
+import { VehicleKmSection } from './VehicleKmSection';
 
 interface ClientsVehiclesViewProps {
   userId: string;
@@ -48,6 +49,7 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
 
   // Histórico por placa
   const [historyVehicle, setHistoryVehicle] = useState<Veiculo | null>(null);
+  const [historyModalTab, setHistoryModalTab] = useState<'km' | 'orcamentos'>('km');
 
   // Modal Cliente
   const [clientModalOpen, setClientModalOpen] = useState(false);
@@ -560,8 +562,40 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
               </button>
             </div>
 
+            <div className="px-5 pt-3 border-b border-slate-800 flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setHistoryModalTab('km')}
+                className={`pb-2.5 text-sm font-bold border-b-2 transition ${
+                  historyModalTab === 'km'
+                    ? 'border-orange-500 text-white'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Quilometragem e Garantia
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryModalTab('orcamentos')}
+                className={`pb-2.5 text-sm font-bold border-b-2 transition ${
+                  historyModalTab === 'orcamentos'
+                    ? 'border-orange-500 text-white'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Orçamentos ({historyQuotes.length})
+              </button>
+            </div>
+
             <div className="flex-1 overflow-y-auto p-5 space-y-3">
-              {historyQuotes.length === 0 ? (
+              {historyModalTab === 'km' ? (
+                <VehicleKmSection
+                  userId={userId}
+                  veiculo={historyVehicle}
+                  vehicleQuotes={historyQuotes}
+                  onVehicleKmUpdated={onRefresh}
+                />
+              ) : historyQuotes.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-[#181c23] p-6 text-center">
                   <p className="text-sm font-semibold text-slate-300">
                     Nenhum orçamento ou serviço anterior para esta placa.

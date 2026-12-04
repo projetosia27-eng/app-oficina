@@ -27,6 +27,7 @@ import { ConfirmModal } from './ConfirmModal';
 interface HomeQuotesViewProps {
   userId: string;
   orcamentos: Orcamento[];
+  unreadQuoteIds?: Set<string>;
   loading: boolean;
   onCreateNew: () => void;
   onOpenQuote: (orcamento: Orcamento) => void;
@@ -37,6 +38,7 @@ interface HomeQuotesViewProps {
 export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
   userId,
   orcamentos,
+  unreadQuoteIds,
   loading,
   onCreateNew,
   onOpenQuote,
@@ -278,6 +280,11 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                           <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dotClass}`} />
                           <span>{statusInfo.label}</span>
                         </span>
+                        {unreadQuoteIds?.has(orc.id) && (
+                          <span className="inline-flex items-center rounded-lg border border-orange-500/60 bg-orange-500/20 px-2 py-0.5 text-[11px] font-bold text-orange-300">
+                            Novo
+                          </span>
+                        )}
                         {atrasado && (
                           <span className="inline-flex items-center gap-1 rounded-lg border border-red-500/50 bg-red-500/20 px-2 py-0.5 text-[11px] font-bold text-red-300">
                             <AlertTriangle className="h-3 w-3 shrink-0" />

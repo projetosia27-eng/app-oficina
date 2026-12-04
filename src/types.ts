@@ -101,6 +101,67 @@ export interface HistoricoVeiculo {
   valor_unitario: number;
 }
 
+export type KmEvento = 'entrada' | 'saida' | 'retorno' | 'manual';
+
+export interface VeiculoKmHist {
+  id: string;
+  veiculo_id: string;
+  orcamento_id?: string | null;
+  km: number;
+  evento: KmEvento;
+  foto_path?: string | null;
+  observacao?: string | null;
+  criado_em: string;
+}
+
+export type PagamentoForma =
+  | 'pix'
+  | 'dinheiro'
+  | 'cartao_debito'
+  | 'cartao_credito'
+  | 'transferencia'
+  | 'outro';
+
+export interface Pagamento {
+  id: string;
+  orcamento_id: string;
+  valor: number;
+  forma: PagamentoForma;
+  pago_em: string;
+  observacao?: string | null;
+}
+
+export interface OrcamentoResumoView {
+  orcamento_id: string;
+  status: OrcamentoStatus;
+  cliente: string;
+  placa: string;
+  marca: string;
+  modelo: string;
+  criado_em: string;
+  aprovado_em: string | null;
+  previsao_entrega: string | null;
+  km: number | null;
+  km_saida: number | null;
+  garantia_dias: number | null;
+  garantia_km: number | null;
+  subtotal: number;
+  total_orcado: number;
+  subtotal_aprovado: number;
+  total_aprovado: number;
+  custo_aprovado: number;
+  pecas_sem_custo: number;
+  recebido: number;
+  entrega_em: string | null;
+}
+
+export interface OrcamentoKmPublico {
+  km_entrada: number | null;
+  km_saida: number | null;
+  garantia_dias: number | null;
+  garantia_km: number | null;
+}
+
 export interface Orcamento {
   id: string;
   user_id: string;
@@ -115,6 +176,9 @@ export interface Orcamento {
   aprovado_em?: string | null;
   previsao_entrega?: string | null;
   km?: number | null;
+  km_saida?: number | null;
+  garantia_dias?: number | null;
+  garantia_km?: number | null;
   // Joins opcionais no front
   clientes?: Cliente | null;
   veiculos?: Veiculo | null;
@@ -159,8 +223,24 @@ export interface DefeitoPersonalizado {
   nome: string;
 }
 
+export type NotificacaoTipo = 'visualizado' | 'aprovado' | 'recusado';
+
+export interface Notificacao {
+  id: string;
+  user_id?: string;
+  tipo: NotificacaoTipo;
+  titulo: string;
+  mensagem: string;
+  detalhe?: string | null;
+  valor?: number | null;
+  orcamento_id: string | null;
+  lida: boolean;
+  criado_em: string;
+}
+
 export type AppTab =
   | 'inicio'
   | 'clientes'
   | 'catalogo'
-  | 'oficina';
+  | 'oficina'
+  | 'notificacoes';

@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   FileText,
+  Gauge,
   History,
   Link2,
   Mail,
@@ -17,6 +18,7 @@ import {
   Search,
   Send,
   Share2,
+  ShieldCheck,
   Trash2,
   Wrench,
   X,
@@ -39,6 +41,7 @@ import {
   calcUrgencySubtotals,
   dateTimeLocalInputToIso,
   formatBRL,
+  formatDateBR,
   formatDateTimeBR,
   formatKm,
   formatPlacaDisplay,
@@ -49,6 +52,7 @@ import {
   normalizePlaca,
   UrgencyLevel,
 } from '../lib/formatters';
+import { uploadKmPhoto } from '../lib/kmStorage';
 import { generateQuotePdfBlob, triggerBlobDownload } from '../lib/pdfGenerator';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type {
@@ -64,10 +68,15 @@ import type {
   OrcamentoStatusHist,
   ServicoPadrao,
   Veiculo,
+  VeiculoKmHist,
 } from '../types';
 import { CarChecklistSvg } from './CarChecklistSvg';
 import { ConfirmModal } from './ConfirmModal';
 import { CurrencyInput } from './CurrencyInput';
+import { DeliveryKmModal } from './DeliveryKmModal';
+import { KmInput } from './KmInput';
+import { KmPhotoPicker } from './KmPhotoPicker';
+import { QuotePaymentsCard } from './QuotePaymentsCard';
 
 interface OrcamentoEditorProps {
   userId: string;
@@ -211,6 +220,37 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
   );
   const [generalObs, setGeneralObs] = useState(parsed.generalObs);
 
+  // Quilometragem e Garantia
+  const [kmEntrada, setKmEntrada] = useState<number | null>(
+    initialOrcamento?.km !== undefined && initialOrcamento?.km !== null
+      ? Number(initialOrcamento.km)
+      : null
+  );
+  const [kmSaida, setKmSaida] = useState<number | null>(
+    initialOrcamento?.km_saida !== undefined && initialOrcamento?.km_saida !== null
+      ? Number(initialOrcamento.km_saida)
+      : null
+  );
+  const [garantiaDias, setGarantiaDias] = useState<number | null>(
+    initialOrcamento?.garantia_dias !== undefined && initialOrcamento?.garantia_dias !== null
+      ? Number(initialOrcamento.garantia_dias)
+      : null
+  );
+  const [garantiaKm, setGarantiaKm] = useState<number | null>(
+    initialOrcamento?.garantia_km !== undefined && initialOrcamento?.garantia_km !== null
+      ? Number(initialOrcamento.garantia_km)
+      : null
+  );
+  const [kmPhotoBlob, setKmPhotoBlob] = useState<Blob | null>(null);
+  const [kmPhotoPreview, setKmPhotoPreview] = useState<string | null>(null);
+  const [lastVehicleKmRecord, setLastVehicleKmRecord] = useState<VeiculoKmHist | null>(null);
+  const [entryKmLoggedValue, setEntryKmLoggedValue] = useState<number | null>(null);
+  const [confirmLowerEntryKm, setConfirmLowerEntryKm] = useState(false);
+
+  // Modal de Km na entrega ao avançar para pronto_retirada / finalizado
+  const [deliveryKmModalOpen, setDeliveryKmModalOpen] = useState(false);
+  const [pendingStatusNotify, setPendingStatusNotify] = useState(false);
+
   // Modais de Itens & Cotação
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [mTipo, setMTipo] = useState<ItemTipo>('peca');
@@ -257,6 +297,46 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     }
   }, [orcamentoId, loadStatusHistory]);
 
+  // Busca último km registrado do veículo e se este orçamento já possui registro de entrada
+  useEffect(() => {
+    let active = true;
+    if (!supabase || !veiculoId) {
+      setLastVehicleKmRecord(null);
+      return;
+    }
+
+    supabase
+      .from('veiculo_km_hist')
+      .select('*')
+      .eq('veiculo_id', veiculoId)
+      .order('criado_em', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (active) setLastVehicleKmRecord((data as VeiculoKmHist) || null);
+      });
+
+    if (orcamentoId) {
+      supabase
+        .from('veiculo_km_hist')
+        .select('km')
+        .eq('orcamento_id', orcamentoId)
+        .eq('evento', 'entrada')
+        .order('criado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (active && data && typeof data.km === 'number') {
+            setEntryKmLoggedValue(Number(data.km));
+          }
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [veiculoId, orcamentoId]);
+
   const selectedCliente = useMemo(
     () => clientes.find((c) => c.id === clienteId) || initialOrcamento?.clientes || null,
     [clientes, clienteId, initialOrcamento]
@@ -296,6 +376,22 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     setTimeout(() => setToastMsg(null), 3500);
   };
 
+  const previousRecordedKm = useMemo(() => {
+    if (lastVehicleKmRecord && typeof lastVehicleKmRecord.km === 'number') {
+      return Number(lastVehicleKmRecord.km);
+    }
+    if (selectedVeiculo && Number(selectedVeiculo.km) > 0) {
+      return Number(selectedVeiculo.km);
+    }
+    return null;
+  }, [lastVehicleKmRecord, selectedVeiculo]);
+
+  const isEntryKmLowerThanHistory =
+    kmEntrada !== null &&
+    previousRecordedKm !== null &&
+    previousRecordedKm > 0 &&
+    kmEntrada < previousRecordedKm;
+
   // Garante que o orçamento existe no banco antes de salvar itens ou gerar link
   const ensureOrcamentoSaved = async (
     overrideStatus?: OrcamentoStatus
@@ -315,7 +411,14 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       desconto: Math.max(0, Number(desconto) || 0),
       validade_dias: Math.max(1, Number(validadeDias) || 7),
       observacoes: obsFinal,
+      km: kmEntrada !== null ? kmEntrada : null,
+      km_saida: kmSaida !== null ? kmSaida : null,
+      garantia_dias: garantiaDias !== null && garantiaDias > 0 ? garantiaDias : null,
+      garantia_km: garantiaKm !== null && garantiaKm > 0 ? garantiaKm : null,
     };
+
+    let savedId = orcamentoId;
+    let savedToken = orcamentoToken;
 
     if (orcamentoId) {
       const { data, error } = await supabase
@@ -326,22 +429,71 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
         .select('id, token, aprovado_em')
         .single();
       if (error) throw error;
-      if (data?.token) setOrcamentoToken(data.token);
+      if (data?.token) {
+        setOrcamentoToken(data.token);
+        savedToken = data.token;
+      }
       if (data?.aprovado_em) setAprovadoEm(data.aprovado_em);
-      return { id: orcamentoId, token: data?.token || orcamentoToken };
+    } else {
+      const { data, error } = await supabase
+        .from('orcamentos')
+        .insert(payload)
+        .select('id, token, aprovado_em')
+        .single();
+      if (error) throw error;
+      savedId = data.id;
+      savedToken = data.token || null;
+      setOrcamentoId(data.id);
+      setOrcamentoToken(savedToken);
+      setAprovadoEm(data.aprovado_em || null);
     }
 
-    const { data, error } = await supabase
-      .from('orcamentos')
-      .insert(payload)
-      .select('id, token, aprovado_em')
-      .single();
-    if (error) throw error;
-    setOrcamentoId(data.id);
-    setOrcamentoToken(data.token || null);
-    setAprovadoEm(data.aprovado_em || null);
-    await onSaved();
-    return { id: data.id, token: data.token || null };
+    // Registra histórico de quilometragem de forma imutável (apenas INSERT, nunca UPDATE/DELETE)
+    if (savedId && veiculoId && kmEntrada !== null && kmEntrada >= 0) {
+      const shouldInsertEntry = entryKmLoggedValue === null;
+      const shouldInsertCorrection =
+        entryKmLoggedValue !== null &&
+        (entryKmLoggedValue !== kmEntrada || kmPhotoBlob !== null);
+
+      if (shouldInsertEntry || shouldInsertCorrection) {
+        let fotoPath: string | null = null;
+        if (kmPhotoBlob) {
+          fotoPath = await uploadKmPhoto({
+            userId,
+            veiculoId,
+            blob: kmPhotoBlob,
+          });
+        }
+
+        const { error: kmHistErr } = await supabase.from('veiculo_km_hist').insert({
+          veiculo_id: veiculoId,
+          orcamento_id: savedId,
+          km: kmEntrada,
+          evento: shouldInsertEntry ? 'entrada' : 'manual',
+          foto_path: fotoPath,
+          observacao: shouldInsertEntry
+            ? null
+            : `Correção do km na entrada (anterior: ${formatKm(entryKmLoggedValue)})`,
+        });
+        if (kmHistErr) throw kmHistErr;
+
+        await supabase
+          .from('veiculos')
+          .update({ km: kmEntrada })
+          .eq('id', veiculoId)
+          .eq('user_id', userId);
+
+        setEntryKmLoggedValue(kmEntrada);
+        setKmPhotoBlob(null);
+        setKmPhotoPreview(null);
+      }
+    }
+
+    if (!orcamentoId) {
+      await onSaved();
+    }
+
+    return { id: savedId!, token: savedToken };
   };
 
   const handleQuickCreateClient = async (e: React.FormEvent) => {
@@ -420,6 +572,15 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     if (targetStep > 1) {
       if (!clienteId || !veiculoId) {
         setErrorMsg('Selecione ou cadastre o cliente e o veículo primeiro.');
+        return;
+      }
+      if (kmEntrada === null || kmEntrada < 0) {
+        setErrorMsg('Informe o Km na entrada do carro (confira no painel) antes de continuar.');
+        setStep(1);
+        return;
+      }
+      if (step === 1 && isEntryKmLowerThanHistory && !confirmLowerEntryKm) {
+        setConfirmLowerEntryKm(true);
         return;
       }
       setSaving(true);
@@ -725,6 +886,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           desconto: Math.max(0, Number(desconto) || 0),
           validade_dias: Math.max(1, Number(validadeDias) || 7),
           observacoes: serializeObservacoes(generalObs, areaNotes),
+          km: kmEntrada !== null ? kmEntrada : null,
+          km_saida: kmSaida !== null ? kmSaida : null,
+          garantia_dias: garantiaDias !== null && garantiaDias > 0 ? garantiaDias : null,
+          garantia_km: garantiaKm !== null && garantiaKm > 0 ? garantiaKm : null,
         })
         .eq('id', id)
         .eq('user_id', userId);
@@ -761,7 +926,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     return token;
   };
 
-  const handleUpdateTrackingStatus = async (notifyClient: boolean) => {
+  const executeTrackingStatusUpdate = async (notifyClient: boolean) => {
     if (!supabase) return;
     setUpdatingStatus(true);
     setErrorMsg(null);
@@ -815,6 +980,31 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     } finally {
       setUpdatingStatus(false);
     }
+  };
+
+  const handleUpdateTrackingStatus = async (notifyClient: boolean) => {
+    if (!supabase) return;
+    const needsDeliveryKm =
+      (selectedTrackingStatus === 'pronto_retirada' ||
+        selectedTrackingStatus === 'finalizado') &&
+      (kmSaida === null || kmSaida === undefined);
+
+    if (needsDeliveryKm) {
+      setUpdatingStatus(true);
+      setErrorMsg(null);
+      try {
+        await ensureOrcamentoSaved();
+        setPendingStatusNotify(notifyClient);
+        setDeliveryKmModalOpen(true);
+      } catch (err) {
+        setErrorMsg(formatSupabaseError(err));
+      } finally {
+        setUpdatingStatus(false);
+      }
+      return;
+    }
+
+    await executeTrackingStatusUpdate(notifyClient);
   };
 
   const handleCopyApprovalLink = async () => {
@@ -875,6 +1065,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     token: tokenOverride ?? orcamentoToken,
     aprovado_em: aprovadoEm,
     previsao_entrega: dateTimeLocalInputToIso(previsaoLocalInput) || previsaoEntregaIso || null,
+    km: kmEntrada,
+    km_saida: kmSaida,
+    garantia_dias: garantiaDias,
+    garantia_km: garantiaKm,
   });
 
   const handleDownloadPdf = async () => {
@@ -1378,13 +1572,86 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </div>
           )}
 
+          {clienteId && veiculoId && (
+            <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-400">
+                    <Gauge className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-white">Km na entrada *</h3>
+                    <p className="text-xs text-slate-400">Confira no painel do carro</p>
+                  </div>
+                </div>
+
+                {previousRecordedKm !== null && previousRecordedKm > 0 && (
+                  <div className="text-right text-xs text-slate-400">
+                    <span className="block">Último registro</span>
+                    <span className="font-mono-num font-bold text-slate-200">
+                      {formatKm(previousRecordedKm)}
+                      {lastVehicleKmRecord?.criado_em
+                        ? ` (${formatDateBR(lastVehicleKmRecord.criado_em)})`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <KmInput
+                  id="orcamento-km-entrada"
+                  required
+                  value={kmEntrada}
+                  onChange={(val) => {
+                    setKmEntrada(val);
+                    setConfirmLowerEntryKm(false);
+                  }}
+                  placeholder="Ex.: 85.400"
+                  className="w-full min-h-[52px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-lg font-mono-num font-bold text-white focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <KmPhotoPicker
+                label="Foto do painel na entrada (opcional)"
+                previewUrl={kmPhotoPreview}
+                disabled={saving}
+                onPhotoReady={(blob, url) => {
+                  setKmPhotoBlob(blob);
+                  setKmPhotoPreview(url);
+                }}
+              />
+
+              {isEntryKmLowerThanHistory && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-200 space-y-1">
+                  <div className="flex items-center gap-2 font-bold text-amber-300">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Km informado ({formatKm(kmEntrada)}) é menor que o último registro (
+                      {formatKm(previousRecordedKm)})
+                    </span>
+                  </div>
+                  <p>
+                    {confirmLowerEntryKm
+                      ? 'Toque novamente no botão laranja abaixo para confirmar este km mesmo assim.'
+                      : 'Confira o hodômetro. Se o valor estiver correto, avance novamente para confirmar.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
-            disabled={!clienteId || !veiculoId || saving}
+            disabled={!clienteId || !veiculoId || kmEntrada === null || saving}
             onClick={() => handleStepChange(2)}
             className="w-full min-h-[56px] rounded-2xl bg-orange-500 text-base font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition disabled:opacity-40"
           >
-            {saving ? 'Salvando...' : 'Ir para Checklist Visual do Carro'}
+            {saving
+              ? 'Salvando...'
+              : isEntryKmLowerThanHistory && confirmLowerEntryKm
+              ? 'Confirmar Km e ir para Checklist'
+              : 'Ir para Checklist Visual do Carro'}
           </button>
         </div>
       )}
@@ -2104,8 +2371,83 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </div>
           )}
 
-          {/* Desconto, Validade e Observações */}
+          {/* Card Pagamentos (apenas após aprovado) */}
+          {orcamentoId &&
+            (status === 'aprovado' ||
+              status === 'aguardando_peca' ||
+              status === 'em_manutencao' ||
+              status === 'pronto_retirada' ||
+              status === 'finalizado') && (
+              <QuotePaymentsCard
+                orcamentoId={orcamentoId}
+                totalAprovado={
+                  approvedSummary.hasDecisions
+                    ? approvedSummary.approvedTotals.total
+                    : totals.total
+                }
+                onPaymentsChanged={onSaved}
+              />
+            )}
+
+          {/* Quilometragem, Garantia, Desconto, Validade e Observações */}
           <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80 text-xs">
+              <div className="flex items-center gap-2 text-slate-300">
+                <Gauge className="h-4 w-4 text-orange-400" />
+                <span>
+                  Km entrada:{' '}
+                  <strong className="font-mono-num text-white">
+                    {kmEntrada !== null ? formatKm(kmEntrada) : '-'}
+                  </strong>
+                </span>
+                {kmSaida !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Km entrega:{' '}
+                      <strong className="font-mono-num text-teal-300">
+                        {formatKm(kmSaida)}
+                      </strong>
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 text-slate-400">
+                <ShieldCheck className="h-4 w-4 text-orange-400" />
+                <span>Garantia (opcional)</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                  Garantia (dias)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Ex.: 90"
+                  value={garantiaDias ?? ''}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setGarantiaDias(v ? Math.max(0, Number(v)) : null);
+                  }}
+                  className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-slate-200 mb-1.5">
+                  Garantia (km)
+                </label>
+                <KmInput
+                  value={garantiaKm}
+                  onChange={setGarantiaKm}
+                  placeholder="Ex.: 10.000"
+                  className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
@@ -2740,6 +3082,24 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
         onConfirm={handleDeleteItem}
         onCancel={() => setDeleteItemTarget(null)}
       />
+
+      {orcamentoId && (
+        <DeliveryKmModal
+          open={deliveryKmModalOpen}
+          userId={userId}
+          orcamentoId={orcamentoId}
+          veiculoId={veiculoId}
+          placaLabel={formatPlacaDisplay(selectedVeiculo?.placa)}
+          kmEntrada={kmEntrada}
+          targetStatus={selectedTrackingStatus}
+          onCompleted={async (savedKmSaida) => {
+            setKmSaida(savedKmSaida);
+            setDeliveryKmModalOpen(false);
+            await executeTrackingStatusUpdate(pendingStatusNotify);
+          }}
+          onCancel={() => setDeliveryKmModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

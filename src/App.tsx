@@ -1,39 +1,47 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
+  BarChart3,
+  Bell,
   BookOpen,
   Building2,
+  Car,
+  Check,
   ClipboardList,
   Database,
-  ListChecks,
+  Eye,
   LogOut,
   Plus,
-  Truck,
+  RotateCcw,
   Users,
   Wrench,
+  X,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { ClientsVehiclesView } from './components/ClientsVehiclesView';
 import { ConfirmModal } from './components/ConfirmModal';
+import { DashboardPanelView } from './components/DashboardPanelView';
 import { HelpView } from './components/HelpView';
 import { HomeQuotesView } from './components/HomeQuotesView';
-import { MyDefectsView } from './components/MyDefectsView';
+import { NotificationsView } from './components/NotificationsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrcamentoEditor } from './components/OrcamentoEditor';
 import { PartsCatalogView } from './components/PartsCatalogView';
 import { PublicQuoteApprovalView } from './components/PublicQuoteApprovalView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SqlSetupModal } from './components/SqlSetupModal';
-import { StandardServicesView } from './components/StandardServicesView';
-import { SuppliersView } from './components/SuppliersView';
 import { TutorialModal } from './components/TutorialModal';
+import { WorkshopBoardView } from './components/WorkshopBoardView';
 import { WorkshopProfileView } from './components/WorkshopProfileView';
+import { formatBRL } from './lib/formatters';
+import { triggerNewNotificationFeedback } from './lib/notifications';
 import { formatSupabaseError, isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
   AppTab,
   Cliente,
   DefeitoPersonalizado,
   Fornecedor,
+  Notificacao,
   Oficina,
   Orcamento,
   OrcamentoItem,
@@ -54,6 +62,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(!publicQuoteToken);
 
   const [activeTab, setActiveTab] = useState<AppTab>('inicio');
+  const [inicioSubTab, setInicioSubTab] = useState<'painel' | 'quadro' | 'orcamentos'>('painel');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingOrcamento, setEditingOrcamento] = useState<Orcamento | null>(null);
   const [preselectedClienteId, setPreselectedClienteId] = useState<string | undefined>();
@@ -75,6 +84,18 @@ export default function App() {
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
+
+  // Notificações em tempo real
+  const [notifications, setNotifications] = useState<Notificacao[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [unreadTotalCount, setUnreadTotalCount] = useState(0);
+  const [unreadQuoteIds, setUnreadQuoteIds] = useState<Set<string>>(() => new Set());
+  const [realtimeToast, setRealtimeToast] = useState<Notificacao | null>(null);
+  const [undoDeleteTarget, setUndoDeleteTarget] = useState<Notificacao | null>(null);
+
+  const realtimeToastTimerRef = useRef<number | null>(null);
+  const pendingDeletesRef = useRef<Map<string, number>>(new Map());
+  const prevTabBeforeNotifRef = useRef<AppTab>('inicio');
 
   useEffect(() => {
     if (oficina && oficina.tutorial_visto === false) {
@@ -154,11 +175,140 @@ export default function App() {
     }
   }, [session?.user]);
 
+  const loadNotifications = useCallback(async () => {
+    if (!supabase || !session?.user) return;
+    setNotificationsLoading(true);
+    try {
+      const uid = session.user.id;
+      const [listRes, unreadRes] = await Promise.all([
+        supabase
+          .from('notificacoes')
+          .select('*')
+          .eq('user_id', uid)
+          .order('criado_em', { ascending: false })
+          .limit(50),
+        supabase
+          .from('notificacoes')
+          .select('id, orcamento_id')
+          .eq('user_id', uid)
+          .eq('lida', false),
+      ]);
+
+      if (!listRes.error && Array.isArray(listRes.data)) {
+        const pendingIds = pendingDeletesRef.current;
+        const filtered = (listRes.data as Notificacao[]).filter(
+          (n) => !pendingIds.has(n.id)
+        );
+        setNotifications(filtered);
+      }
+
+      if (!unreadRes.error && Array.isArray(unreadRes.data)) {
+        const pendingIds = pendingDeletesRef.current;
+        const activeUnread = unreadRes.data.filter((u) => !pendingIds.has(u.id));
+        setUnreadTotalCount(activeUnread.length);
+        const ids = new Set<string>();
+        activeUnread.forEach((u) => {
+          if (u.orcamento_id) ids.add(u.orcamento_id);
+        });
+        setUnreadQuoteIds(ids);
+      }
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, [session?.user]);
+
   useEffect(() => {
     if (!publicQuoteToken && session?.user) {
       loadAllData();
+      loadNotifications();
     }
-  }, [publicQuoteToken, session?.user, loadAllData]);
+  }, [publicQuoteToken, session?.user, loadAllData, loadNotifications]);
+
+  // Assinatura Realtime + reconexão + atualização ao voltar ao primeiro plano / 60s
+  useEffect(() => {
+    if (publicQuoteToken || !supabase || !session?.user) return;
+    const client = supabase;
+    const uid = session.user.id;
+
+    const channel = client
+      .channel(`notificacoes-${uid}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notificacoes',
+          filter: `user_id=eq.${uid}`,
+        },
+        (payload) => {
+          const incoming = payload.new as Notificacao;
+          if (!incoming || !incoming.id) return;
+
+          setNotifications((prev) => {
+            if (prev.some((n) => n.id === incoming.id)) return prev;
+            return [incoming, ...prev].slice(0, 50);
+          });
+
+          if (!incoming.lida) {
+            setUnreadTotalCount((c) => c + 1);
+            if (incoming.orcamento_id) {
+              setUnreadQuoteIds((prev) => {
+                const next = new Set(prev);
+                next.add(incoming.orcamento_id!);
+                return next;
+              });
+            }
+          }
+
+          setRealtimeToast(incoming);
+          if (realtimeToastTimerRef.current) {
+            window.clearTimeout(realtimeToastTimerRef.current);
+          }
+          realtimeToastTimerRef.current = window.setTimeout(() => {
+            setRealtimeToast(null);
+          }, 6000);
+
+          triggerNewNotificationFeedback();
+
+          if (incoming.tipo === 'aprovado' || incoming.tipo === 'recusado') {
+            loadAllData();
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          loadNotifications();
+        }
+      });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadNotifications();
+      }
+    };
+    const handleOnline = () => {
+      loadNotifications();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadNotifications();
+      }
+    }, 60000);
+
+    return () => {
+      client.removeChannel(channel);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+      window.clearInterval(intervalId);
+      if (realtimeToastTimerRef.current) {
+        window.clearTimeout(realtimeToastTimerRef.current);
+      }
+    };
+  }, [publicQuoteToken, session?.user, loadNotifications, loadAllData]);
 
   // Se houver ?orcamento=TOKEN, abre a página pública sem login
   if (publicQuoteToken) {
@@ -170,9 +320,140 @@ export default function App() {
     );
   }
 
+  const markQuoteNotificationsAsRead = async (orcamentoId: string) => {
+    if (!supabase || !session?.user || !orcamentoId) return;
+    const uid = session.user.id;
+
+    let removedCount = 0;
+    setNotifications((prev) =>
+      prev.map((n) => {
+        if (n.orcamento_id === orcamentoId && !n.lida) {
+          removedCount += 1;
+          return { ...n, lida: true };
+        }
+        return n;
+      })
+    );
+
+    if (unreadQuoteIds.has(orcamentoId)) {
+      setUnreadQuoteIds((prev) => {
+        const next = new Set(prev);
+        next.delete(orcamentoId);
+        return next;
+      });
+      setUnreadTotalCount((c) => Math.max(0, c - Math.max(1, removedCount)));
+    }
+
+    await supabase
+      .from('notificacoes')
+      .update({ lida: true })
+      .eq('user_id', uid)
+      .eq('orcamento_id', orcamentoId)
+      .eq('lida', false);
+
+    loadNotifications();
+  };
+
+  const handleMarkSingleNotificationRead = async (notifId: string) => {
+    if (!supabase || !session?.user) return;
+    await supabase
+      .from('notificacoes')
+      .update({ lida: true })
+      .eq('id', notifId)
+      .eq('user_id', session.user.id);
+    await loadNotifications();
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    if (!supabase || !session?.user) return;
+    const uid = session.user.id;
+    setNotifications((prev) => prev.map((n) => ({ ...n, lida: true })));
+    setUnreadTotalCount(0);
+    setUnreadQuoteIds(new Set());
+
+    await supabase
+      .from('notificacoes')
+      .update({ lida: true })
+      .eq('user_id', uid)
+      .eq('lida', false);
+  };
+
+  const handleDeleteNotificationWithUndo = (notif: Notificacao) => {
+    if (!supabase || !session?.user) return;
+    const uid = session.user.id;
+
+    // Remove imediatamente da lista local e agenda exclusão real em 5 segundos (sem nunca chamar INSERT no desfazer)
+    setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+    if (!notif.lida) {
+      setUnreadTotalCount((c) => Math.max(0, c - 1));
+    }
+
+    // Se já houver outra aguardando desfazer, efetiva a anterior imediatamente
+    if (undoDeleteTarget && undoDeleteTarget.id !== notif.id) {
+      const prevTimer = pendingDeletesRef.current.get(undoDeleteTarget.id);
+      if (prevTimer) {
+        window.clearTimeout(prevTimer);
+        pendingDeletesRef.current.delete(undoDeleteTarget.id);
+      }
+      supabase
+        .from('notificacoes')
+        .delete()
+        .eq('id', undoDeleteTarget.id)
+        .eq('user_id', uid)
+        .then(() => loadNotifications());
+    }
+
+    setUndoDeleteTarget(notif);
+
+    const timerId = window.setTimeout(async () => {
+      pendingDeletesRef.current.delete(notif.id);
+      setUndoDeleteTarget((curr) => (curr?.id === notif.id ? null : curr));
+      if (supabase) {
+        await supabase
+          .from('notificacoes')
+          .delete()
+          .eq('id', notif.id)
+          .eq('user_id', uid);
+      }
+      loadNotifications();
+    }, 5000);
+
+    pendingDeletesRef.current.set(notif.id, timerId);
+  };
+
+  const handleUndoDeleteNotification = () => {
+    if (!undoDeleteTarget) return;
+    const target = undoDeleteTarget;
+    const timerId = pendingDeletesRef.current.get(target.id);
+    if (timerId) {
+      window.clearTimeout(timerId);
+      pendingDeletesRef.current.delete(target.id);
+    }
+    setUndoDeleteTarget(null);
+    setNotifications((prev) => {
+      if (prev.some((n) => n.id === target.id)) return prev;
+      return [target, ...prev].sort(
+        (a, b) => new Date(b.criado_em).getTime() - new Date(a.criado_em).getTime()
+      );
+    });
+    if (!target.lida) {
+      setUnreadTotalCount((c) => c + 1);
+      if (target.orcamento_id) {
+        setUnreadQuoteIds((prev) => {
+          const next = new Set(prev);
+          next.add(target.orcamento_id!);
+          return next;
+        });
+      }
+    }
+  };
+
   const handleConfirmSignOut = async () => {
     setLoggingOut(true);
     try {
+      // Efetiva exclusões pendentes antes de sair
+      pendingDeletesRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      pendingDeletesRef.current.clear();
       if (supabase) {
         await supabase.auth.signOut();
       }
@@ -185,6 +466,11 @@ export default function App() {
       setFornecedores([]);
       setServicosPadrao([]);
       setDefeitosPersonalizados([]);
+      setNotifications([]);
+      setUnreadTotalCount(0);
+      setUnreadQuoteIds(new Set());
+      setRealtimeToast(null);
+      setUndoDeleteTarget(null);
       setEditorOpen(false);
       setEditingOrcamento(null);
       setDataError(null);
@@ -206,6 +492,35 @@ export default function App() {
     setPreselectedClienteId(undefined);
     setPreselectedVeiculoId(undefined);
     setEditorOpen(true);
+    markQuoteNotificationsAsRead(orc.id);
+  };
+
+  const openQuoteById = async (orcamentoId: string) => {
+    markQuoteNotificationsAsRead(orcamentoId);
+    const found = orcamentos.find((o) => o.id === orcamentoId);
+    if (found) {
+      openExistingQuote(found);
+      return;
+    }
+    if (!supabase || !session?.user) return;
+    const { data } = await supabase
+      .from('orcamentos')
+      .select('*, clientes(*), veiculos(*), orcamento_itens(*)')
+      .eq('id', orcamentoId)
+      .eq('user_id', session.user.id)
+      .maybeSingle();
+    if (data) {
+      openExistingQuote(data as Orcamento);
+    }
+  };
+
+  const handleOpenNotification = async (notif: Notificacao) => {
+    if (!notif.lida) {
+      await handleMarkSingleNotificationRead(notif.id);
+    }
+    if (notif.orcamento_id) {
+      await openQuoteById(notif.orcamento_id);
+    }
   };
 
   const handleDuplicateQuote = async (sourceOrc: Orcamento) => {
@@ -280,7 +595,7 @@ export default function App() {
   }
 
   const navItems: { id: AppTab; label: string; shortLabel: string; icon: typeof ClipboardList }[] = [
-    { id: 'inicio', label: 'Orçamentos', shortLabel: 'Início', icon: ClipboardList },
+    { id: 'inicio', label: 'Início', shortLabel: 'Início', icon: BarChart3 },
     { id: 'clientes', label: 'Clientes', shortLabel: 'Clientes', icon: Users },
     { id: 'catalogo', label: 'Catálogo', shortLabel: 'Catálogo', icon: BookOpen },
     { id: 'oficina', label: 'Minha Oficina', shortLabel: 'Oficina', icon: Building2 },
@@ -357,11 +672,37 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zona 3: Ação Principal + Botão Sair visível no cabeçalho */}
+          {/* Zona 3: Sino de Notificações + Ação Principal + Botão Sair */}
           <div className="flex items-center gap-2 shrink-0">
             <div className="hidden sm:block md:hidden">
               <PWAInstallButton compact />
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab !== 'notificacoes') {
+                  prevTabBeforeNotifRef.current = activeTab;
+                }
+                setEditorOpen(false);
+                setActiveTab('notificacoes');
+                loadNotifications();
+              }}
+              aria-label={`Notificações${
+                unreadTotalCount > 0 ? ` (${unreadTotalCount} não lidas)` : ''
+              }`}
+              className={`relative min-h-[38px] min-w-[38px] md:min-h-[44px] md:min-w-[44px] inline-flex items-center justify-center rounded-xl border transition shrink-0 ${
+                !editorOpen && activeTab === 'notificacoes'
+                  ? 'border-orange-500 bg-orange-500/15 text-orange-400'
+                  : 'border-slate-700 bg-slate-800/70 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <Bell className="h-4 w-4 md:h-5 md:w-5" />
+              {unreadTotalCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 text-slate-950 font-mono-num text-[10px] font-extrabold flex items-center justify-center leading-none shadow">
+                  {unreadTotalCount > 99 ? '99+' : unreadTotalCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => openNewQuote()}
@@ -378,11 +719,69 @@ export default function App() {
               className="min-h-[38px] md:min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/70 px-3 text-xs md:text-sm font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <LogOut className="h-4 w-4 text-orange-400" />
-              <span>Sair</span>
+              <span className="hidden sm:inline">Sair</span>
             </button>
           </div>
         </div>
       </header>
+
+      {/* Toast em tempo real no topo por 6 segundos */}
+      {realtimeToast && (
+        <div className="fixed top-16 md:top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md">
+          <div className="rounded-2xl border border-orange-500/60 bg-[#181c23] shadow-2xl shadow-black/60 flex items-stretch overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                const target = realtimeToast;
+                setRealtimeToast(null);
+                handleOpenNotification(target);
+              }}
+              className="flex-1 min-w-0 p-3.5 text-left flex items-start gap-3 hover:bg-slate-800/40 transition"
+            >
+              <div
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                  realtimeToast.tipo === 'aprovado'
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : realtimeToast.tipo === 'recusado'
+                    ? 'bg-red-500/15 text-red-400'
+                    : 'bg-sky-500/15 text-sky-400'
+                }`}
+              >
+                {realtimeToast.tipo === 'aprovado' ? (
+                  <Check className="h-4 w-4" />
+                ) : realtimeToast.tipo === 'recusado' ? (
+                  <X className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white truncate">
+                  {realtimeToast.titulo}
+                </p>
+                <p className="text-xs text-slate-300 line-clamp-2 mt-0.5">
+                  {realtimeToast.mensagem}
+                </p>
+                {realtimeToast.valor !== null &&
+                  realtimeToast.valor !== undefined &&
+                  Number(realtimeToast.valor) > 0 && (
+                    <p className="font-mono-num text-[11px] font-bold text-emerald-400 mt-0.5">
+                      {formatBRL(realtimeToast.valor)}
+                    </p>
+                  )}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRealtimeToast(null)}
+              aria-label="Fechar aviso"
+              className="px-3 text-slate-400 hover:text-white hover:bg-slate-800/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Conteúdo Principal */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 py-5 pb-24 lg:pb-10">
@@ -430,14 +829,91 @@ export default function App() {
             onDuplicateQuote={handleDuplicateQuote}
           />
         ) : activeTab === 'inicio' ? (
-          <HomeQuotesView
-            userId={session.user.id}
-            orcamentos={orcamentos}
-            loading={dataLoading}
-            onCreateNew={() => openNewQuote()}
-            onOpenQuote={openExistingQuote}
-            onDuplicateQuote={handleDuplicateQuote}
-            onRefresh={loadAllData}
+          <div className="space-y-5">
+            {/* Sub-navegação da aba Início: Painel (padrão) | Carros na Oficina | Orçamentos */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-[#181c23] p-1.5">
+              <button
+                type="button"
+                onClick={() => setInicioSubTab('painel')}
+                className={`min-h-[44px] rounded-xl px-2 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                  inicioSubTab === 'painel'
+                    ? 'bg-orange-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <BarChart3 className="h-4 w-4 shrink-0" />
+                <span>Painel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInicioSubTab('quadro')}
+                className={`min-h-[44px] rounded-xl px-2 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                  inicioSubTab === 'quadro'
+                    ? 'bg-orange-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Car className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Carros na Oficina</span>
+                <span className="sm:hidden">Na Oficina</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInicioSubTab('orcamentos')}
+                className={`min-h-[44px] rounded-xl px-2 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                  inicioSubTab === 'orcamentos'
+                    ? 'bg-orange-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <ClipboardList className="h-4 w-4 shrink-0" />
+                <span>Orçamentos</span>
+              </button>
+            </div>
+
+            {inicioSubTab === 'painel' ? (
+              <DashboardPanelView
+                userId={session.user.id}
+                oficina={oficina}
+                orcamentos={orcamentos}
+                onOpenQuoteById={openQuoteById}
+                onCreateNew={() => openNewQuote()}
+              />
+            ) : inicioSubTab === 'quadro' ? (
+              <WorkshopBoardView
+                userId={session.user.id}
+                orcamentos={orcamentos}
+                unreadQuoteIds={unreadQuoteIds}
+                onOpenQuoteById={openQuoteById}
+                onRefresh={loadAllData}
+              />
+            ) : (
+              <HomeQuotesView
+                userId={session.user.id}
+                orcamentos={orcamentos}
+                unreadQuoteIds={unreadQuoteIds}
+                loading={dataLoading}
+                onCreateNew={() => openNewQuote()}
+                onOpenQuote={openExistingQuote}
+                onDuplicateQuote={handleDuplicateQuote}
+                onRefresh={loadAllData}
+              />
+            )}
+          </div>
+        ) : activeTab === 'notificacoes' ? (
+          <NotificationsView
+            notifications={notifications}
+            loading={notificationsLoading}
+            onBack={() =>
+              setActiveTab(
+                prevTabBeforeNotifRef.current !== 'notificacoes'
+                  ? prevTabBeforeNotifRef.current
+                  : 'inicio'
+              )
+            }
+            onOpenNotification={handleOpenNotification}
+            onMarkAllRead={handleMarkAllNotificationsRead}
+            onDeleteNotification={handleDeleteNotificationWithUndo}
           />
         ) : activeTab === 'clientes' ? (
           <ClientsVehiclesView
@@ -471,6 +947,25 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Barra Desfazer exclusão de notificação (5 segundos) */}
+      {undoDeleteTarget && (
+        <div className="fixed bottom-18 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md">
+          <div className="rounded-xl border border-slate-700 bg-[#181c23] px-4 py-3 shadow-2xl flex items-center justify-between gap-3">
+            <span className="text-xs sm:text-sm text-slate-200 truncate">
+              Notificação excluída
+            </span>
+            <button
+              type="button"
+              onClick={handleUndoDeleteNotification}
+              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 text-xs font-bold text-slate-950 hover:bg-orange-400 shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Desfazer</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Navegação Inferior Fixa para Polegar (Mobile/Tablet) */}
       {!editorOpen && (

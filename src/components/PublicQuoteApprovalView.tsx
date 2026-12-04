@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -35,6 +35,7 @@ import {
   formatKm,
   formatPlacaDisplay,
   formatPrevisaoEntregaBR,
+  formatWarrantyText,
   getUrgencyInfo,
   groupItemsByDefect,
   sanitizePhoneForWhatsApp,
@@ -45,6 +46,7 @@ import type {
   Oficina,
   Orcamento,
   OrcamentoItem,
+  OrcamentoKmPublico,
   OrcamentoStatus,
   OrcamentoStatusHist,
   Veiculo,
@@ -62,6 +64,7 @@ interface PublicPayload {
   itens: OrcamentoItem[];
   previsaoEntrega: string | null;
   historico: OrcamentoStatusHist[];
+  kmInfo?: OrcamentoKmPublico | null;
 }
 
 function normalizeRpcResponse(raw: unknown): PublicPayload | null {
@@ -166,15 +169,26 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
       if (!isBackgroundRefresh) setErrorMsg(null);
 
       try {
-        const { data, error } = await supabase.rpc('orcamento_publico', { p_token: token });
-        if (error) throw error;
+        const [quoteRes, kmRes] = await Promise.all([
+          supabase.rpc('orcamento_publico', { p_token: token }),
+          supabase.rpc('orcamento_km_publico', { p_token: token }),
+        ]);
+        if (quoteRes.error) throw quoteRes.error;
 
-        const parsed = normalizeRpcResponse(data);
+        const parsed = normalizeRpcResponse(quoteRes.data);
         if (!parsed || !parsed.orcamento) {
           if (!isBackgroundRefresh) {
             setErrorMsg('Orçamento não encontrado ou link inválido.');
           }
         } else {
+          let kmInfo: OrcamentoKmPublico | null = null;
+          if (!kmRes.error && kmRes.data) {
+            const rawKm = Array.isArray(kmRes.data) ? kmRes.data[0] : kmRes.data;
+            if (rawKm && typeof rawKm === 'object') {
+              kmInfo = rawKm as OrcamentoKmPublico;
+            }
+          }
+          parsed.kmInfo = kmInfo;
           setPayload(parsed);
           if (!isBackgroundRefresh) {
             setSelectedItemIds(new Set(parsed.itens.map((it) => it.id)));
@@ -192,9 +206,21 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
     [token]
   );
 
+  const recordedViewTokenRef = useRef<string | null>(null);
+
   useEffect(() => {
     fetchPublicQuote(false);
   }, [fetchPublicQuote]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !token) return;
+    if (recordedViewTokenRef.current === token) return;
+    recordedViewTokenRef.current = token;
+
+    Promise.resolve(supabase.rpc('registrar_visualizacao', { p_token: token })).catch(
+      () => {}
+    );
+  }, [token]);
 
   // Atualização automática a cada 60 segundos enquanto a aba estiver visível
   useEffect(() => {
@@ -509,8 +535,37 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono-num">
-              Ano {veiculo?.ano || '-'} · {formatKm(veiculo?.km)}
+              Ano {veiculo?.ano || '-'}
+              {payload.kmInfo?.km_entrada === null || payload.kmInfo?.km_entrada === undefined
+                ? veiculo?.km
+                  ? ` · ${formatKm(veiculo.km)}`
+                  : ''
+                : ''}
             </p>
+            {(payload.kmInfo?.km_entrada !== null && payload.kmInfo?.km_entrada !== undefined) ||
+            (payload.kmInfo?.km_saida !== null && payload.kmInfo?.km_saida !== undefined) ||
+            formatWarrantyText(payload.kmInfo?.garantia_dias, payload.kmInfo?.garantia_km) ? (
+              <div className="pt-1.5 space-y-0.5 text-xs">
+                {payload.kmInfo?.km_entrada !== null && payload.kmInfo?.km_entrada !== undefined && (
+                  <p className="text-slate-300 font-mono-num">
+                    <span className="text-slate-400">Km na entrada:</span>{' '}
+                    {formatKm(payload.kmInfo.km_entrada)}
+                  </p>
+                )}
+                {payload.kmInfo?.km_saida !== null && payload.kmInfo?.km_saida !== undefined && (
+                  <p className="text-slate-300 font-mono-num">
+                    <span className="text-slate-400">Km na entrega:</span>{' '}
+                    {formatKm(payload.kmInfo.km_saida)}
+                  </p>
+                )}
+                {formatWarrantyText(payload.kmInfo?.garantia_dias, payload.kmInfo?.garantia_km) && (
+                  <p className="text-emerald-400 font-semibold">
+                    Garantia:{' '}
+                    {formatWarrantyText(payload.kmInfo?.garantia_dias, payload.kmInfo?.garantia_km)}
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
 
