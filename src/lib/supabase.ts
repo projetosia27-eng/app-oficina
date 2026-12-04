@@ -44,13 +44,13 @@ export function formatSupabaseError(error: unknown): string {
     return 'Sem conexão com o servidor. Verifique sua internet.';
   }
   if (lower.includes('row-level security') || lower.includes('permission denied')) {
-    return 'Permissão negada no Supabase. Verifique se o script SQL de RLS foi executado.';
+    return 'Permissão negada no servidor. Verifique seu acesso e tente novamente.';
   }
   if (lower.includes('relation') && lower.includes('does not exist')) {
-    return 'As tabelas ainda não foram criadas no Supabase. Execute o Script SQL de configuração.';
+    return 'Tabela não encontrada no banco de dados. Contate o suporte técnico.';
   }
   if (lower.includes('bucket not found')) {
-    return 'O bucket "logos" não foi encontrado no Supabase Storage. Execute o Script SQL.';
+    return 'Pasta de armazenamento de arquivos não encontrada no servidor.';
   }
   if (lower.includes('payload too large') || lower.includes('object exceeded the maximum allowed size')) {
     return 'O arquivo ultrapassou o limite de 1 MB permitido no plano gratuito.';

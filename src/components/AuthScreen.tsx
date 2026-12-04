@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { AlertCircle, Database, Lock, Mail, Wrench } from 'lucide-react';
+import { AlertCircle, Lock, Mail, Wrench } from 'lucide-react';
 import { formatSupabaseError, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { PWAInstallButton } from './PWAInstallButton';
-import { SqlSetupModal } from './SqlSetupModal';
 
 export const AuthScreen: React.FC = () => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
@@ -11,7 +10,6 @@ export const AuthScreen: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [showSql, setShowSql] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,8 +85,8 @@ export const AuthScreen: React.FC = () => {
             <p className="font-semibold text-amber-100">Configuração do Supabase pendente</p>
             <p className="mt-1 text-xs leading-relaxed text-amber-200/90">
               Configure as variáveis <code className="font-mono-num">VITE_SUPABASE_URL</code> e{' '}
-              <code className="font-mono-num">VITE_SUPABASE_ANON_KEY</code> no ambiente e rode o
-              Script SQL abaixo no seu projeto Supabase.
+              <code className="font-mono-num">VITE_SUPABASE_ANON_KEY</code> no ambiente para
+              conectar ao banco de dados.
             </p>
           </div>
         )}
@@ -192,18 +190,7 @@ export const AuthScreen: React.FC = () => {
             </button>
           </form>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowSql(true)}
-          className="mt-4 w-full min-h-[48px] flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#141820] px-4 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-white transition"
-        >
-          <Database className="h-4 w-4 text-orange-400" />
-          <span>Ver Script SQL (Tabelas + RLS do Supabase)</span>
-        </button>
       </div>
-
-      <SqlSetupModal open={showSql} onClose={() => setShowSql(false)} />
     </div>
   );
 };

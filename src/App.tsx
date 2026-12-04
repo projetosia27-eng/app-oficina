@@ -8,7 +8,6 @@ import {
   Car,
   Check,
   ClipboardList,
-  Database,
   Eye,
   LogOut,
   Plus,
@@ -29,7 +28,6 @@ import { OrcamentoEditor } from './components/OrcamentoEditor';
 import { PartsCatalogView } from './components/PartsCatalogView';
 import { PublicQuoteApprovalView } from './components/PublicQuoteApprovalView';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SqlSetupModal } from './components/SqlSetupModal';
 import { TutorialModal } from './components/TutorialModal';
 import { WorkshopBoardView } from './components/WorkshopBoardView';
 import { WorkshopProfileView } from './components/WorkshopProfileView';
@@ -80,7 +78,6 @@ export default function App() {
 
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [showSqlModal, setShowSqlModal] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
@@ -791,14 +788,6 @@ export default function App() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowSqlModal(true)}
-                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 text-xs font-bold text-orange-400 hover:bg-slate-700"
-              >
-                <Database className="h-4 w-4" />
-                <span>Ver Script SQL</span>
-              </button>
-              <button
-                type="button"
                 onClick={loadAllData}
                 className="min-h-[42px] rounded-xl bg-red-600 px-3.5 text-xs font-bold text-white hover:bg-red-500"
               >
@@ -1011,7 +1000,6 @@ export default function App() {
       />
 
       <OfflineIndicator />
-      <SqlSetupModal open={showSqlModal} onClose={() => setShowSqlModal(false)} />
     </div>
   );
 }
