@@ -21,6 +21,7 @@ interface DeliveryKmModalProps {
   kmEntrada: number | null | undefined;
   targetStatus: OrcamentoStatus;
   onCompleted: (savedKmSaida: number) => Promise<void>;
+  onSkip: () => Promise<void> | void;
   onCancel: () => void;
 }
 
@@ -33,6 +34,7 @@ export const DeliveryKmModal: React.FC<DeliveryKmModalProps> = ({
   kmEntrada,
   targetStatus,
   onCompleted,
+  onSkip,
   onCancel,
 }) => {
   const [kmSaida, setKmSaida] = useState<number | null>(null);
@@ -44,18 +46,17 @@ export const DeliveryKmModal: React.FC<DeliveryKmModalProps> = ({
 
   if (!open) return null;
 
+  const hasEntryKm =
+    kmEntrada !== null && kmEntrada !== undefined && Number(kmEntrada) > 0;
+
   const isLowerThanEntry =
-    kmSaida !== null &&
-    kmEntrada !== null &&
-    kmEntrada !== undefined &&
-    kmEntrada > 0 &&
-    kmSaida < kmEntrada;
+    kmSaida !== null && hasEntryKm && kmSaida < Number(kmEntrada);
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supabase) return;
     if (kmSaida === null || kmSaida < 0) {
-      setErrorMsg('Informe o Km na entrega do veículo.');
+      setErrorMsg('Informe o Km na entrega ou toque em "Pular".');
       return;
     }
 
@@ -150,9 +151,9 @@ export const DeliveryKmModal: React.FC<DeliveryKmModalProps> = ({
                 htmlFor="km-entrega-input"
                 className="text-sm font-semibold text-slate-200"
               >
-                Quilometragem na entrega *
+                Quilometragem na entrega (opcional)
               </label>
-              {kmEntrada !== null && kmEntrada !== undefined && kmEntrada > 0 && (
+              {hasEntryKm && (
                 <span className="text-xs text-slate-400 font-mono-num">
                   Entrada: {formatKm(kmEntrada)}
                 </span>
@@ -160,16 +161,18 @@ export const DeliveryKmModal: React.FC<DeliveryKmModalProps> = ({
             </div>
             <KmInput
               id="km-entrega-input"
-              required
               value={kmSaida}
               onChange={(val) => {
                 setKmSaida(val);
                 setConfirmLowerKm(false);
+                setErrorMsg(null);
               }}
               placeholder="Confira no painel do carro"
               className="w-full min-h-[52px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-lg font-mono-num font-bold text-white focus:border-orange-500 focus:outline-none"
             />
-            <p className="mt-1 text-xs text-slate-400">Confira no painel do carro antes de entregar.</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Se não quiser registrar agora, toque em &quot;Pular&quot;.
+            </p>
           </div>
 
           <KmPhotoPicker
@@ -201,25 +204,46 @@ export const DeliveryKmModal: React.FC<DeliveryKmModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="space-y-2.5 pt-1">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  setErrorMsg(null);
+                  try {
+                    await onSkip();
+                  } catch (err) {
+                    setErrorMsg(formatSupabaseError(err));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="min-h-[50px] rounded-xl border border-slate-600 bg-[#0f1115] text-sm font-bold text-slate-100 hover:bg-slate-800 disabled:opacity-50"
+              >
+                Pular
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[50px] rounded-xl bg-orange-500 px-3 text-sm font-bold text-slate-950 hover:bg-orange-400 disabled:opacity-50"
+              >
+                {saving
+                  ? 'Salvando...'
+                  : confirmLowerKm
+                  ? 'Confirmar km e avançar'
+                  : 'Salvar e avançar'}
+              </button>
+            </div>
+
             <button
               type="button"
               disabled={saving}
               onClick={onCancel}
-              className="min-h-[50px] rounded-xl border border-slate-700 bg-slate-800 text-sm font-semibold text-slate-200 hover:bg-slate-700"
+              className="w-full min-h-[44px] rounded-xl border border-slate-800 bg-transparent text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
             >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="min-h-[50px] rounded-xl bg-orange-500 px-3 text-sm font-bold text-slate-950 hover:bg-orange-400 disabled:opacity-50"
-            >
-              {saving
-                ? 'Salvando...'
-                : confirmLowerKm
-                ? 'Confirmar km e avançar'
-                : 'Salvar e avançar'}
+              Cancelar mudança de status
             </button>
           </div>
         </form>

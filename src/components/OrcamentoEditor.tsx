@@ -719,11 +719,6 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
         setErrorMsg('Selecione ou cadastre o cliente e o veículo primeiro.');
         return;
       }
-      if (kmEntrada === null || kmEntrada < 0) {
-        setErrorMsg('Informe o Km na entrada do carro (confira no painel) antes de continuar.');
-        setStep(1);
-        return;
-      }
       if (step === 1 && isEntryKmLowerThanHistory && !confirmLowerEntryKm) {
         setConfirmLowerEntryKm(true);
         return;
@@ -1705,9 +1700,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                     />
                     <input
                       type="number"
+                      min="0"
                       value={qvKm}
                       onChange={(e) => setQvKm(e.target.value)}
-                      placeholder="KM atual"
+                      placeholder="KM atual (opcional)"
                       className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base font-mono-num text-white focus:border-orange-500 focus:outline-none"
                     />
                   </div>
@@ -1774,7 +1770,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                           {formatPlacaDisplay(v.placa)}
                         </span>
                         <span className="font-mono-num text-xs text-slate-400">
-                          {v.ano} · {formatKm(v.km)}
+                          {v.ano}
+                          {v.km !== null && v.km !== undefined && Number(v.km) > 0
+                            ? ` · ${formatKm(v.km)}`
+                            : ''}
                         </span>
                       </div>
                       <p className="mt-1 text-sm font-semibold text-white truncate">
@@ -1800,7 +1799,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                     <Gauge className="h-5 w-5" />
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-white">Km na entrada *</h3>
+                    <h3 className="text-base font-bold text-white">Km na entrada (opcional)</h3>
                     <p className="text-xs text-slate-400">Confira no painel do carro</p>
                   </div>
                 </div>
@@ -1818,29 +1817,33 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                 )}
               </div>
 
-              <div>
+              <div className="space-y-1.5">
                 <KmInput
                   id="orcamento-km-entrada"
-                  required
                   value={kmEntrada}
                   onChange={(val) => {
                     setKmEntrada(val);
                     setConfirmLowerEntryKm(false);
                   }}
-                  placeholder="Ex.: 85.400"
+                  placeholder="Ex.: 85.400 (opcional)"
                   className="w-full min-h-[52px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-lg font-mono-num font-bold text-white focus:border-orange-500 focus:outline-none"
                 />
+                <p className="text-xs text-slate-400">
+                  Registrar o km ajuda a comprovar quanto o carro rodou depois do serviço.
+                </p>
               </div>
 
-              <KmPhotoPicker
-                label="Foto do painel na entrada (opcional)"
-                previewUrl={kmPhotoPreview}
-                disabled={saving}
-                onPhotoReady={(blob, url) => {
-                  setKmPhotoBlob(blob);
-                  setKmPhotoPreview(url);
-                }}
-              />
+              {kmEntrada !== null && kmEntrada >= 0 && (
+                <KmPhotoPicker
+                  label="Foto do painel na entrada (opcional)"
+                  previewUrl={kmPhotoPreview}
+                  disabled={saving}
+                  onPhotoReady={(blob, url) => {
+                    setKmPhotoBlob(blob);
+                    setKmPhotoPreview(url);
+                  }}
+                />
+              )}
 
               {isEntryKmLowerThanHistory && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-200 space-y-1">
@@ -1985,7 +1988,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
 
           <button
             type="button"
-            disabled={!clienteId || !veiculoId || kmEntrada === null || saving}
+            disabled={!clienteId || !veiculoId || saving}
             onClick={() => handleStepChange(2)}
             className="w-full min-h-[56px] rounded-2xl bg-orange-500 text-base font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition disabled:opacity-40"
           >
@@ -2950,26 +2953,35 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           {/* Quilometragem, Garantia, Desconto, Validade e Observações */}
           <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80 text-xs">
-              <div className="flex items-center gap-2 text-slate-300">
-                <Gauge className="h-4 w-4 text-orange-400" />
-                <span>
-                  Km entrada:{' '}
-                  <strong className="font-mono-num text-white">
-                    {kmEntrada !== null ? formatKm(kmEntrada) : '-'}
-                  </strong>
-                </span>
-                {kmSaida !== null && (
-                  <>
+              {(kmEntrada !== null && kmEntrada > 0) || (kmSaida !== null && kmSaida > 0) ? (
+                <div className="flex items-center gap-2 text-slate-300">
+                  <Gauge className="h-4 w-4 text-orange-400" />
+                  {kmEntrada !== null && kmEntrada > 0 && (
+                    <span>
+                      Km entrada:{' '}
+                      <strong className="font-mono-num text-white">
+                        {formatKm(kmEntrada)}
+                      </strong>
+                    </span>
+                  )}
+                  {kmEntrada !== null && kmEntrada > 0 && kmSaida !== null && kmSaida > 0 && (
                     <span aria-hidden="true">·</span>
+                  )}
+                  {kmSaida !== null && kmSaida > 0 && (
                     <span>
                       Km entrega:{' '}
                       <strong className="font-mono-num text-teal-300">
                         {formatKm(kmSaida)}
                       </strong>
                     </span>
-                  </>
-                )}
-              </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-slate-400">
+                  <Gauge className="h-4 w-4 text-slate-500" />
+                  <span>Garantia e condições</span>
+                </div>
+              )}
               <div className="flex items-center gap-1.5 text-slate-400">
                 <ShieldCheck className="h-4 w-4 text-orange-400" />
                 <span>Garantia (opcional)</span>
@@ -3679,6 +3691,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
           targetStatus={selectedTrackingStatus}
           onCompleted={async (savedKmSaida) => {
             setKmSaida(savedKmSaida);
+            setDeliveryKmModalOpen(false);
+            await executeTrackingStatusUpdate(pendingStatusNotify);
+          }}
+          onSkip={async () => {
             setDeliveryKmModalOpen(false);
             await executeTrackingStatusUpdate(pendingStatusNotify);
           }}

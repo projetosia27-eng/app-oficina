@@ -219,10 +219,10 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
     const diasPassados = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
     const baseKm =
-      lastDeliveredSummary.km_saida !== null && lastDeliveredSummary.km_saida !== undefined
+      lastDeliveredSummary.km_saida !== null &&
+      lastDeliveredSummary.km_saida !== undefined &&
+      Number(lastDeliveredSummary.km_saida) > 0
         ? Number(lastDeliveredSummary.km_saida)
-        : lastDeliveredSummary.km !== null && lastDeliveredSummary.km !== undefined
-        ? Number(lastDeliveredSummary.km)
         : null;
 
     const kmRodados =
@@ -230,15 +230,17 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
 
     const gDias = lastDeliveredSummary.garantia_dias;
     const gKm = lastDeliveredSummary.garantia_km;
-    const hasWarrantyLimits = Boolean((gDias && gDias > 0) || (gKm && gKm > 0));
+    const hasDaysLimit = Boolean(gDias && gDias > 0);
+    const hasKmLimit = Boolean(gKm && gKm > 0);
+    const hasWarrantyLimits = hasDaysLimit || hasKmLimit;
 
     let status: 'dentro' | 'fora' | 'sem_limite' = 'sem_limite';
     const reasons: string[] = [];
 
     if (hasWarrantyLimits) {
-      const expiredDays = Boolean(gDias && gDias > 0 && diasPassados > gDias);
+      const expiredDays = Boolean(hasDaysLimit && diasPassados > gDias!);
       const expiredKm = Boolean(
-        gKm && gKm > 0 && kmRodados !== null && kmRodados > gKm
+        hasKmLimit && kmRodados !== null && kmRodados > gKm!
       );
 
       if (expiredDays) {
@@ -254,7 +256,11 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
 
       if (expiredDays || expiredKm) {
         status = 'fora';
-      } else if (checkKm !== null || !gKm) {
+      } else if (
+        (hasDaysLimit && !hasKmLimit) ||
+        (baseKm === null && hasDaysLimit) ||
+        (baseKm !== null && checkKm !== null)
+      ) {
         status = 'dentro';
       }
     }
@@ -352,7 +358,7 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
           </p>
         ) : (
           <div className="space-y-3">
-            <div className="rounded-xl border border-slate-800 bg-[#0f1115] p-3 text-xs text-slate-300 space-y-1">
+            <div className="rounded-xl border border-slate-800 bg-[#0f1115] p-3 text-xs text-slate-300 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>
                   Última entrega:{' '}
@@ -360,16 +366,21 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
                     {formatDateBR(lastDeliveredSummary.entrega_em)}
                   </strong>
                 </span>
-                <span>
-                  Km na entrega:{' '}
-                  <strong className="font-mono-num text-teal-300">
-                    {warrantyCheckResult?.baseKm !== null &&
-                    warrantyCheckResult?.baseKm !== undefined
-                      ? formatKm(warrantyCheckResult.baseKm)
-                      : '-'}
-                  </strong>
-                </span>
+                {warrantyCheckResult?.baseKm !== null &&
+                  warrantyCheckResult?.baseKm !== undefined && (
+                    <span>
+                      Km na entrega:{' '}
+                      <strong className="font-mono-num text-teal-300">
+                        {formatKm(warrantyCheckResult.baseKm)}
+                      </strong>
+                    </span>
+                  )}
               </div>
+              {warrantyCheckResult?.baseKm === null && (
+                <p className="text-amber-300 font-medium">
+                  Sem km registrado na entrega, não dá para calcular os km rodados
+                </p>
+              )}
               {formatWarrantyText(
                 lastDeliveredSummary.garantia_dias,
                 lastDeliveredSummary.garantia_km
@@ -392,7 +403,7 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
               <KmInput
                 value={checkKm}
                 onChange={setCheckKm}
-                placeholder="Digite o km atual do painel"
+                placeholder="Digite o km atual do painel (opcional)"
                 className="flex-1 min-h-[46px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-sm font-mono-num font-bold text-white focus:border-orange-500 focus:outline-none"
               />
               {checkKm !== null && checkKm >= 0 && (
@@ -409,55 +420,63 @@ export const VehicleKmSection: React.FC<VehicleKmSectionProps> = ({
               )}
             </div>
 
-            {checkKm !== null && warrantyCheckResult && (
-              <div
-                className={`rounded-xl border p-3.5 space-y-1.5 ${
-                  warrantyCheckResult.status === 'dentro'
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                    : warrantyCheckResult.status === 'fora'
-                    ? 'border-red-500/40 bg-red-500/10 text-red-200'
-                    : 'border-slate-700 bg-[#0f1115] text-slate-200'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {warrantyCheckResult.status === 'dentro' ? (
-                    <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" />
-                  ) : warrantyCheckResult.status === 'fora' ? (
-                    <ShieldAlert className="h-5 w-5 text-red-400 shrink-0" />
-                  ) : (
-                    <Gauge className="h-5 w-5 text-orange-400 shrink-0" />
-                  )}
-                  <span className="text-sm font-bold">
-                    {warrantyCheckResult.status === 'dentro'
-                      ? 'Dentro da garantia'
+            {warrantyCheckResult &&
+              (checkKm !== null ||
+                warrantyCheckResult.baseKm === null ||
+                Boolean(warrantyCheckResult.gDias && warrantyCheckResult.gDias > 0)) && (
+                <div
+                  className={`rounded-xl border p-3.5 space-y-1.5 ${
+                    warrantyCheckResult.status === 'dentro'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
                       : warrantyCheckResult.status === 'fora'
-                      ? 'Fora da garantia'
-                      : 'Resumo desde a última entrega'}
-                  </span>
-                </div>
+                      ? 'border-red-500/40 bg-red-500/10 text-red-200'
+                      : 'border-slate-700 bg-[#0f1115] text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {warrantyCheckResult.status === 'dentro' ? (
+                      <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" />
+                    ) : warrantyCheckResult.status === 'fora' ? (
+                      <ShieldAlert className="h-5 w-5 text-red-400 shrink-0" />
+                    ) : (
+                      <Gauge className="h-5 w-5 text-orange-400 shrink-0" />
+                    )}
+                    <span className="text-sm font-bold">
+                      {warrantyCheckResult.status === 'dentro'
+                        ? warrantyCheckResult.baseKm === null && warrantyCheckResult.gKm
+                          ? 'Dentro da garantia (pelos dias)'
+                          : 'Dentro da garantia'
+                        : warrantyCheckResult.status === 'fora'
+                        ? 'Fora da garantia'
+                        : 'Resumo desde a última entrega'}
+                    </span>
+                  </div>
 
-                <div className="text-xs font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>
-                    {warrantyCheckResult.kmRodados !== null
-                      ? warrantyCheckResult.kmRodados >= 0
-                        ? `Rodou ${formatKm(warrantyCheckResult.kmRodados)}`
-                        : `Diferença de ${formatKm(warrantyCheckResult.kmRodados)} (menor que na entrega)`
-                      : 'Km na entrega não informado'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {warrantyCheckResult.diasPassados}{' '}
-                    {warrantyCheckResult.diasPassados === 1 ? 'dia' : 'dias'} desde a entrega
-                  </span>
-                </div>
+                  <div className="text-xs font-mono-num flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {warrantyCheckResult.baseKm !== null &&
+                      warrantyCheckResult.kmRodados !== null && (
+                        <>
+                          <span>
+                            {warrantyCheckResult.kmRodados >= 0
+                              ? `Rodou ${formatKm(warrantyCheckResult.kmRodados)}`
+                              : `Diferença de ${formatKm(warrantyCheckResult.kmRodados)} (menor que na entrega)`}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                    <span>
+                      {warrantyCheckResult.diasPassados}{' '}
+                      {warrantyCheckResult.diasPassados === 1 ? 'dia' : 'dias'} desde a entrega
+                    </span>
+                  </div>
 
-                {warrantyCheckResult.reasons.length > 0 && (
-                  <p className="text-xs text-red-300 font-semibold">
-                    {warrantyCheckResult.reasons.join(' · ')}
-                  </p>
-                )}
-              </div>
-            )}
+                  {warrantyCheckResult.reasons.length > 0 && (
+                    <p className="text-xs text-red-300 font-semibold">
+                      {warrantyCheckResult.reasons.join(' · ')}
+                    </p>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </div>

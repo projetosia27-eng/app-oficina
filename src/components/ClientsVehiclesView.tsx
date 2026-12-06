@@ -176,7 +176,7 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
     setVMarca(v.marca);
     setVModelo(v.modelo);
     setVAno(String(v.ano || ''));
-    setVKm(String(v.km || ''));
+    setVKm(v.km && v.km > 0 ? String(v.km) : '');
     setVDataEntrada(v.data_entrada ? v.data_entrada.slice(0, 10) : getTodayDateInput());
     setVMecanico(v.mecanico_responsavel || '');
     setErrorMsg(null);
@@ -480,8 +480,12 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                         <span>{owner?.nome || 'Sem cliente'}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-num">{v.ano}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num">{formatKm(v.km)}</span>
+                        {v.km !== null && v.km !== undefined && Number(v.km) > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-num">{formatKm(v.km)}</span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="text-slate-300 font-semibold">
                           {qCount} {qCount === 1 ? 'orçamento' : 'orçamentos'}
@@ -633,8 +637,12 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Proprietário: {clientMap[historyVehicle.cliente_id]?.nome || '-'} ·{' '}
-                  {formatKm(historyVehicle.km)}
+                  Proprietário: {clientMap[historyVehicle.cliente_id]?.nome || '-'}
+                  {historyVehicle.km !== null &&
+                  historyVehicle.km !== undefined &&
+                  Number(historyVehicle.km) > 0
+                    ? ` · ${formatKm(historyVehicle.km)}`
+                    : ''}
                   {historyVehicle.data_entrada
                     ? ` · Entrada: ${formatDateBR(historyVehicle.data_entrada)}`
                     : ''}
@@ -721,14 +729,18 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                                   <span className="font-bold text-white">
                                     {formatDateBR(visit.criado_em)}
                                   </span>
-                                  <span aria-hidden="true" className="text-slate-600">
-                                    ·
-                                  </span>
-                                  <span className="text-orange-300 font-semibold">
-                                    {visit.km !== null && visit.km !== undefined
-                                      ? formatKm(visit.km)
-                                      : 'Km não informado'}
-                                  </span>
+                                  {visit.km !== null &&
+                                    visit.km !== undefined &&
+                                    Number(visit.km) > 0 && (
+                                      <>
+                                        <span aria-hidden="true" className="text-slate-600">
+                                          ·
+                                        </span>
+                                        <span className="text-orange-300 font-semibold">
+                                          {formatKm(visit.km)}
+                                        </span>
+                                      </>
+                                    )}
                                 </div>
                                 {linkedQuote && (
                                   <button
@@ -791,12 +803,16 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                           <span className="font-mono-num text-slate-400">
                             {formatDateBR(visitInfo?.criado_em || orc.criado_em)}
                           </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono-num text-orange-300 font-semibold">
-                            {visitKm !== null && visitKm !== undefined
-                              ? formatKm(visitKm)
-                              : 'Km -'}
-                          </span>
+                          {visitKm !== null &&
+                            visitKm !== undefined &&
+                            Number(visitKm) > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-num text-orange-300 font-semibold">
+                                  {formatKm(visitKm)}
+                                </span>
+                              </>
+                            )}
                         </div>
                         <span className="font-mono-num text-base font-bold text-white shrink-0">
                           {formatBRL(totals.total)}
@@ -1035,14 +1051,14 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                    Quilometragem (km)
+                    Quilometragem (opcional)
                   </label>
                   <input
                     type="number"
                     min="0"
                     value={vKm}
                     onChange={(e) => setVKm(e.target.value)}
-                    placeholder="85000"
+                    placeholder="Opcional (ex.: 85000)"
                     className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num text-slate-100 focus:border-orange-500 focus:outline-none"
                   />
                 </div>

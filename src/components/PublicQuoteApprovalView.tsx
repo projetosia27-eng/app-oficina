@@ -538,36 +538,47 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
             </div>
             <p className="text-xs text-slate-400 font-mono-num">
               Ano {veiculo?.ano || '-'}
-              {payload.kmInfo?.km_entrada === null || payload.kmInfo?.km_entrada === undefined
-                ? veiculo?.km
-                  ? ` · ${formatKm(veiculo.km)}`
-                  : ''
-                : ''}
             </p>
-            {(payload.kmInfo?.km_entrada !== null && payload.kmInfo?.km_entrada !== undefined) ||
-            (payload.kmInfo?.km_saida !== null && payload.kmInfo?.km_saida !== undefined) ||
-            formatWarrantyText(payload.kmInfo?.garantia_dias, payload.kmInfo?.garantia_km) ? (
-              <div className="pt-1.5 space-y-0.5 text-xs">
-                {payload.kmInfo?.km_entrada !== null && payload.kmInfo?.km_entrada !== undefined && (
-                  <p className="text-slate-300 font-mono-num">
-                    <span className="text-slate-400">Km na entrada:</span>{' '}
-                    {formatKm(payload.kmInfo.km_entrada)}
-                  </p>
-                )}
-                {payload.kmInfo?.km_saida !== null && payload.kmInfo?.km_saida !== undefined && (
-                  <p className="text-slate-300 font-mono-num">
-                    <span className="text-slate-400">Km na entrega:</span>{' '}
-                    {formatKm(payload.kmInfo.km_saida)}
-                  </p>
-                )}
-                {formatWarrantyText(payload.kmInfo?.garantia_dias, payload.kmInfo?.garantia_km) && (
-                  <p className="text-emerald-400 font-semibold">
-                    Garantia:{' '}
-                    {formatWarrantyText(payload.kmInfo?.garantia_dias, payload.kmInfo?.garantia_km)}
-                  </p>
-                )}
-              </div>
-            ) : null}
+            {(() => {
+              const kmIn =
+                payload.kmInfo?.km_entrada !== null &&
+                payload.kmInfo?.km_entrada !== undefined &&
+                Number(payload.kmInfo.km_entrada) > 0
+                  ? Number(payload.kmInfo.km_entrada)
+                  : null;
+              const kmOut =
+                payload.kmInfo?.km_saida !== null &&
+                payload.kmInfo?.km_saida !== undefined &&
+                Number(payload.kmInfo.km_saida) > 0
+                  ? Number(payload.kmInfo.km_saida)
+                  : null;
+              const warranty = formatWarrantyText(
+                payload.kmInfo?.garantia_dias,
+                payload.kmInfo?.garantia_km
+              );
+
+              if (kmIn === null && kmOut === null && !warranty) return null;
+
+              return (
+                <div className="pt-1.5 space-y-0.5 text-xs">
+                  {kmIn !== null && (
+                    <p className="text-slate-300 font-mono-num">
+                      <span className="text-slate-400">Km na entrada:</span>{' '}
+                      {formatKm(kmIn)}
+                    </p>
+                  )}
+                  {kmOut !== null && (
+                    <p className="text-slate-300 font-mono-num">
+                      <span className="text-slate-400">Km na entrega:</span>{' '}
+                      {formatKm(kmOut)}
+                    </p>
+                  )}
+                  {warranty && (
+                    <p className="text-emerald-400 font-semibold">Garantia: {warranty}</p>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
 

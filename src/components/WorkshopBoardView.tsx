@@ -560,6 +560,16 @@ export const WorkshopBoardView: React.FC<WorkshopBoardViewProps> = ({
               resItem?.previsao_entrega || null
             );
           }}
+          onSkip={async () => {
+            const { orcamentoId, targetStatus } = deliveryModalData;
+            const resItem = resumos.find((r) => r.orcamento_id === orcamentoId);
+            setDeliveryModalData(null);
+            await executeAdvanceStatus(
+              orcamentoId,
+              targetStatus,
+              resItem?.previsao_entrega || null
+            );
+          }}
           onCancel={() => setDeliveryModalData(null)}
         />
       )}
