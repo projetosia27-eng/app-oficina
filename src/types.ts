@@ -162,6 +162,7 @@ export interface OrcamentoKmPublico {
   km_saida: number | null;
   garantia_dias: number | null;
   garantia_km: number | null;
+  relato_cliente?: string | null;
 }
 
 export interface Orcamento {
@@ -181,6 +182,7 @@ export interface Orcamento {
   km_saida?: number | null;
   garantia_dias?: number | null;
   garantia_km?: number | null;
+  relato_cliente?: string | null;
   // Joins opcionais no front
   clientes?: Cliente | null;
   veiculos?: Veiculo | null;

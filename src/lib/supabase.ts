@@ -61,6 +61,9 @@ export function formatSupabaseError(error: unknown): string {
   if (lower.includes('payload too large') || lower.includes('object exceeded the maximum allowed size')) {
     return 'O arquivo ultrapassou o limite de 1 MB permitido no plano gratuito.';
   }
+  if (lower.includes('relato')) {
+    return 'O relato do cliente registrado na entrada não pode ser alterado após a aprovação do orçamento.';
+  }
   if (lower.includes('foreign key') || lower.includes('violates foreign key constraint')) {
     return 'Não é possível excluir porque existem orçamentos vinculados a este registro.';
   }

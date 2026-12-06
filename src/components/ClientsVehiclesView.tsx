@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Car,
   ChevronRight,
+  FileText,
   History,
   Pencil,
   Plus,
@@ -22,6 +23,7 @@ import {
 } from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Cliente, Orcamento, Veiculo } from '../types';
+import { BrDateInput } from './BrDateInput';
 import { ConfirmModal } from './ConfirmModal';
 import { VehicleKmSection } from './VehicleKmSection';
 
@@ -51,6 +53,10 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
   // Histórico por placa
   const [historyVehicle, setHistoryVehicle] = useState<Veiculo | null>(null);
   const [historyModalTab, setHistoryModalTab] = useState<'km' | 'orcamentos'>('km');
+  const [vehicleVisits, setVehicleVisits] = useState<
+    { id: string; criado_em: string; km: number | null; relato_cliente: string | null }[]
+  >([]);
+  const [loadingVisits, setLoadingVisits] = useState(false);
 
   // Modal Cliente
   const [clientModalOpen, setClientModalOpen] = useState(false);
@@ -308,6 +314,48 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
         normalizePlaca(o.veiculos?.placa || '') === targetPlaca
     );
   }, [historyVehicle, orcamentos]);
+
+  useEffect(() => {
+    let active = true;
+    if (!supabase || !historyVehicle?.id) {
+      setVehicleVisits([]);
+      return;
+    }
+    setLoadingVisits(true);
+    supabase
+      .from('orcamentos')
+      .select('id, criado_em, km, relato_cliente')
+      .eq('veiculo_id', historyVehicle.id)
+      .order('criado_em', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (!error && Array.isArray(data)) {
+          setVehicleVisits(
+            data as {
+              id: string;
+              criado_em: string;
+              km: number | null;
+              relato_cliente: string | null;
+            }[]
+          );
+        } else {
+          setVehicleVisits([]);
+        }
+        setLoadingVisits(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [historyVehicle?.id]);
+
+  const visitByQuoteId = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; criado_em: string; km: number | null; relato_cliente: string | null }
+    >();
+    vehicleVisits.forEach((v) => map.set(v.id, v));
+    return map;
+  }, [vehicleVisits]);
 
   return (
     <div className="space-y-5">
@@ -626,18 +674,91 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Orçamentos ({historyQuotes.length})
+                Visitas / Orçamentos ({Math.max(historyQuotes.length, vehicleVisits.length)})
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-3">
               {historyModalTab === 'km' ? (
-                <VehicleKmSection
-                  userId={userId}
-                  veiculo={historyVehicle}
-                  vehicleQuotes={historyQuotes}
-                  onVehicleKmUpdated={onRefresh}
-                />
+                <div className="space-y-4">
+                  <VehicleKmSection
+                    userId={userId}
+                    veiculo={historyVehicle}
+                    vehicleQuotes={historyQuotes}
+                    onVehicleKmUpdated={onRefresh}
+                  />
+
+                  {/* Visitas com data, km e relato do cliente */}
+                  <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <FileText className="h-4 w-4 text-orange-400" />
+                        <h4 className="text-sm font-bold text-white">
+                          Visitas e relatos do cliente
+                        </h4>
+                      </div>
+                      {loadingVisits && (
+                        <span className="text-[11px] text-slate-500">Carregando...</span>
+                      )}
+                    </div>
+
+                    {vehicleVisits.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        Nenhuma visita registrada ainda para este veículo.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {vehicleVisits.map((visit) => {
+                          const linkedQuote = historyQuotes.find((q) => q.id === visit.id);
+                          const relato = (visit.relato_cliente || '').trim();
+                          return (
+                            <div
+                              key={visit.id}
+                              className="rounded-xl border border-slate-800 bg-[#0f1115] p-3 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2 font-mono-num">
+                                  <span className="font-bold text-white">
+                                    {formatDateBR(visit.criado_em)}
+                                  </span>
+                                  <span aria-hidden="true" className="text-slate-600">
+                                    ·
+                                  </span>
+                                  <span className="text-orange-300 font-semibold">
+                                    {visit.km !== null && visit.km !== undefined
+                                      ? formatKm(visit.km)
+                                      : 'Km não informado'}
+                                  </span>
+                                </div>
+                                {linkedQuote && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setHistoryVehicle(null);
+                                      onOpenQuote(linkedQuote);
+                                    }}
+                                    className="text-[11px] font-bold text-orange-400 hover:text-orange-300"
+                                  >
+                                    Abrir orçamento
+                                  </button>
+                                )}
+                              </div>
+                              {relato ? (
+                                <p className="text-xs text-slate-200 whitespace-pre-line leading-relaxed">
+                                  {relato}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-slate-500 italic">
+                                  Sem relato registrado na entrada.
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
               ) : historyQuotes.length === 0 ? (
                 <div className="rounded-xl border border-slate-800 bg-[#181c23] p-6 text-center">
                   <p className="text-sm font-semibold text-slate-300">
@@ -649,6 +770,9 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                   const items = orc.orcamento_itens || [];
                   const totals = calcQuoteTotals(items, orc.desconto);
                   const st = getStatusInfo(orc.status);
+                  const visitInfo = visitByQuoteId.get(orc.id);
+                  const visitKm = visitInfo?.km ?? orc.km ?? null;
+                  const visitRelato = (visitInfo?.relato_cliente ?? orc.relato_cliente ?? '').trim();
 
                   return (
                     <button
@@ -661,17 +785,34 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                       className="w-full text-left rounded-2xl border border-slate-800 bg-[#181c23] p-4 hover:border-orange-500/60 transition space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-xs">
+                        <div className="flex items-center gap-2 text-xs flex-wrap">
                           <span className={`font-bold ${st.colorClass}`}>{st.label}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono-num text-slate-400">
-                            {formatDateBR(orc.criado_em)}
+                            {formatDateBR(visitInfo?.criado_em || orc.criado_em)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num text-orange-300 font-semibold">
+                            {visitKm !== null && visitKm !== undefined
+                              ? formatKm(visitKm)
+                              : 'Km -'}
                           </span>
                         </div>
-                        <span className="font-mono-num text-base font-bold text-white">
+                        <span className="font-mono-num text-base font-bold text-white shrink-0">
                           {formatBRL(totals.total)}
                         </span>
                       </div>
+
+                      {visitRelato && (
+                        <div className="rounded-xl border border-slate-800/90 bg-[#0f1115] px-3 py-2 space-y-0.5">
+                          <p className="text-[11px] font-bold text-orange-400">
+                            Relato do cliente:
+                          </p>
+                          <p className="text-xs text-slate-200 whitespace-pre-line">
+                            {visitRelato}
+                          </p>
+                        </div>
+                      )}
 
                       {items.length > 0 && (
                         <ul className="space-y-1 text-xs text-slate-300">
@@ -912,11 +1053,10 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                   <label className="block text-sm font-semibold text-slate-200 mb-1.5">
                     Data de entrada na oficina
                   </label>
-                  <input
-                    type="date"
+                  <BrDateInput
                     value={vDataEntrada}
-                    onChange={(e) => setVDataEntrada(e.target.value)}
-                    className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-base font-mono-num text-slate-100 focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                    onChange={setVDataEntrada}
+                    className="min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] text-base text-slate-100 focus-within:border-orange-500"
                   />
                 </div>
                 <div>

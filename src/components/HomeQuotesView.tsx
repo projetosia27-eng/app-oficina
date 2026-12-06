@@ -63,12 +63,14 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
       const modelo = `${orc.veiculos?.marca || ''} ${orc.veiculos?.modelo || ''}`.toLowerCase();
       const cliente = (orc.clientes?.nome || '').toLowerCase();
       const mecanico = (orc.veiculos?.mecanico_responsavel || '').toLowerCase();
+      const relato = (orc.relato_cliente || '').toLowerCase();
       return (
         placa.includes(q) ||
         placaDash.includes(q) ||
         modelo.includes(q) ||
         cliente.includes(q) ||
-        mecanico.includes(q)
+        mecanico.includes(q) ||
+        relato.includes(q)
       );
     });
 
@@ -176,7 +178,7 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por placa (ex.: ABC1D23), carro ou nome do cliente..."
+            placeholder="Buscar por placa (ex.: ABC1D23), carro, cliente ou relato..."
             className="w-full min-h-[52px] rounded-2xl border border-slate-800 bg-[#181c23] pl-12 pr-4 text-base text-slate-100 placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
           />
         </div>
@@ -325,6 +327,12 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
                             </span>
                           )}
                         </div>
+                      )}
+
+                      {orc.relato_cliente && orc.relato_cliente.trim() && (
+                        <p className="text-xs text-slate-400 line-clamp-1">
+                          Relato: {orc.relato_cliente.trim()}
+                        </p>
                       )}
 
                       {items.some((i) => i.tipo === 'peca' && i.peca_status === 'chegou') && (

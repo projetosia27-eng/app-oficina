@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Download,
@@ -12,8 +14,10 @@ import {
   Gauge,
   History,
   Link2,
+  Lock,
   Mail,
   MessageCircle,
+  MessageSquareText,
   Package,
   PackageCheck,
   Plus,
@@ -76,6 +80,7 @@ import type {
   Veiculo,
   VeiculoKmHist,
 } from '../types';
+import { BrDateInput } from './BrDateInput';
 import { CarChecklistSvg } from './CarChecklistSvg';
 import { ConfirmModal } from './ConfirmModal';
 import { CurrencyInput } from './CurrencyInput';
@@ -101,6 +106,17 @@ interface OrcamentoEditorProps {
 }
 
 const AREA_OBS_MARKER = '--- OBSERVAÇÕES DA INSPEÇÃO ---';
+
+const RELATO_SUGGESTIONS = [
+  'Barulho ao frear',
+  'Luz de injeção acesa',
+  'Carro não pega',
+  'Vibração no volante',
+  'Superaquecendo',
+  'Fumaça no escapamento',
+  'Ar-condicionado não gela',
+  'Revisão',
+] as const;
 
 function parseObservacoes(raw: string): {
   generalObs: string;
@@ -236,6 +252,15 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     String(initialOrcamento?.validade_dias ?? 7)
   );
   const [generalObs, setGeneralObs] = useState(parsed.generalObs);
+  const [relatoCliente, setRelatoCliente] = useState<string>(() =>
+    (initialOrcamento?.relato_cliente || '').slice(0, 1000)
+  );
+  const lastSavedRelatoRef = useRef<string>(
+    (initialOrcamento?.relato_cliente || '').trim().slice(0, 1000)
+  );
+  const [checklistRelatoOpen, setChecklistRelatoOpen] = useState<boolean>(() =>
+    Boolean(initialOrcamento?.relato_cliente?.trim())
+  );
 
   // Quilometragem e Garantia
   const [kmEntrada, setKmEntrada] = useState<number | null>(
@@ -412,6 +437,54 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     setTimeout(() => setToastMsg(null), 3500);
   };
 
+  const isRelatoEditable = status === 'rascunho' || status === 'enviado';
+
+  const persistRelatoCliente = useCallback(
+    async (rawText: string) => {
+      if (!supabase || !orcamentoId || !isRelatoEditable) return;
+      const clean = rawText.trim().slice(0, 1000);
+      if (clean === lastSavedRelatoRef.current) return;
+      try {
+        const { error } = await supabase
+          .from('orcamentos')
+          .update({ relato_cliente: clean || null })
+          .eq('id', orcamentoId)
+          .eq('user_id', userId);
+        if (error) throw error;
+        lastSavedRelatoRef.current = clean;
+      } catch (err) {
+        setErrorMsg(formatSupabaseError(err));
+      }
+    },
+    [orcamentoId, isRelatoEditable, userId]
+  );
+
+  useEffect(() => {
+    if (!orcamentoId || !isRelatoEditable) return;
+    const clean = relatoCliente.trim().slice(0, 1000);
+    if (clean === lastSavedRelatoRef.current) return;
+    const timer = window.setTimeout(() => {
+      persistRelatoCliente(relatoCliente);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [orcamentoId, isRelatoEditable, relatoCliente, persistRelatoCliente]);
+
+  const handleAppendRelatoChip = (phrase: string) => {
+    if (!isRelatoEditable) return;
+    setRelatoCliente((prev) => {
+      const trimmed = prev.trimEnd();
+      let next = '';
+      if (!trimmed) {
+        next = phrase;
+      } else {
+        const lastChar = trimmed.slice(-1);
+        const sep = [',', ';', '.', '!', '?'].includes(lastChar) ? ' ' : ', ';
+        next = `${trimmed}${sep}${phrase}`;
+      }
+      return next.slice(0, 1000);
+    });
+  };
+
   const previousRecordedKm = useMemo(() => {
     if (lastVehicleKmRecord && typeof lastVehicleKmRecord.km === 'number') {
       return Number(lastVehicleKmRecord.km);
@@ -439,7 +512,8 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
 
     const obsFinal = serializeObservacoes(generalObs, areaNotes);
     const nextStatus = overrideStatus || status;
-    const payload = {
+    const cleanRelato = relatoCliente.trim().slice(0, 1000);
+    const basePayload = {
       user_id: userId,
       cliente_id: clienteId,
       veiculo_id: veiculoId,
@@ -457,14 +531,20 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     let savedToken = orcamentoToken;
 
     if (orcamentoId) {
+      const updatePayload = isRelatoEditable
+        ? { ...basePayload, relato_cliente: cleanRelato || null }
+        : basePayload;
       const { data, error } = await supabase
         .from('orcamentos')
-        .update(payload)
+        .update(updatePayload)
         .eq('id', orcamentoId)
         .eq('user_id', userId)
         .select('id, token, aprovado_em')
         .single();
       if (error) throw error;
+      if (isRelatoEditable) {
+        lastSavedRelatoRef.current = cleanRelato;
+      }
       if (data?.token) {
         setOrcamentoToken(data.token);
         savedToken = data.token;
@@ -473,10 +553,14 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     } else {
       const { data, error } = await supabase
         .from('orcamentos')
-        .insert(payload)
+        .insert({
+          ...basePayload,
+          relato_cliente: cleanRelato || null,
+        })
         .select('id, token, aprovado_em')
         .single();
       if (error) throw error;
+      lastSavedRelatoRef.current = cleanRelato;
       savedId = data.id;
       savedToken = data.token || null;
       setOrcamentoId(data.id);
@@ -647,6 +731,9 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       setSaving(true);
       try {
         await ensureOrcamentoSaved();
+        if (targetStep === 2 && relatoCliente.trim()) {
+          setChecklistRelatoOpen(true);
+        }
         setStep(targetStep);
       } catch (err) {
         setErrorMsg(formatSupabaseError(err));
@@ -978,21 +1065,29 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       const st = nextStatus || status;
       if (nextStatus) setStatus(nextStatus);
       const { id, token } = await ensureOrcamentoSaved(st);
+      const cleanRelato = relatoCliente.trim().slice(0, 1000);
+      const updateSummaryPayload: Record<string, unknown> = {
+        status: st,
+        desconto: Math.max(0, Number(desconto) || 0),
+        validade_dias: Math.max(1, Number(validadeDias) || 7),
+        observacoes: serializeObservacoes(generalObs, areaNotes),
+        km: kmEntrada !== null ? kmEntrada : null,
+        km_saida: kmSaida !== null ? kmSaida : null,
+        garantia_dias: garantiaDias !== null && garantiaDias > 0 ? garantiaDias : null,
+        garantia_km: garantiaKm !== null && garantiaKm > 0 ? garantiaKm : null,
+      };
+      if (isRelatoEditable) {
+        updateSummaryPayload.relato_cliente = cleanRelato || null;
+      }
       const { error } = await supabase
         .from('orcamentos')
-        .update({
-          status: st,
-          desconto: Math.max(0, Number(desconto) || 0),
-          validade_dias: Math.max(1, Number(validadeDias) || 7),
-          observacoes: serializeObservacoes(generalObs, areaNotes),
-          km: kmEntrada !== null ? kmEntrada : null,
-          km_saida: kmSaida !== null ? kmSaida : null,
-          garantia_dias: garantiaDias !== null && garantiaDias > 0 ? garantiaDias : null,
-          garantia_km: garantiaKm !== null && garantiaKm > 0 ? garantiaKm : null,
-        })
+        .update(updateSummaryPayload)
         .eq('id', id)
         .eq('user_id', userId);
       if (error) throw error;
+      if (isRelatoEditable) {
+        lastSavedRelatoRef.current = cleanRelato;
+      }
       await onSaved();
       if (!nextStatus) showToast('Orçamento salvo com sucesso!');
       return token;
@@ -1168,6 +1263,7 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
     km_saida: kmSaida,
     garantia_dias: garantiaDias,
     garantia_km: garantiaKm,
+    relato_cliente: relatoCliente.trim().slice(0, 1000) || null,
   });
 
   const handleDownloadPdf = async () => {
@@ -1620,11 +1716,10 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                       <label className="block text-[11px] font-semibold text-slate-400 mb-1">
                         Data de entrada na oficina
                       </label>
-                      <input
-                        type="date"
+                      <BrDateInput
                         value={qvDataEntrada}
-                        onChange={(e) => setQvDataEntrada(e.target.value)}
-                        className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-sm font-mono-num text-white focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                        onChange={setQvDataEntrada}
+                        className="min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] text-sm text-white focus-within:border-orange-500"
                       />
                     </div>
                     <div>
@@ -1772,12 +1867,11 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                   >
                     Data que o veículo entrou na oficina
                   </label>
-                  <input
+                  <BrDateInput
                     id="orcamento-data-entrada"
-                    type="date"
                     value={vDataEntrada}
-                    onChange={(e) => setVDataEntrada(e.target.value)}
-                    className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] px-3.5 text-sm font-mono-num text-white focus:border-orange-500 focus:outline-none [color-scheme:dark]"
+                    onChange={setVDataEntrada}
+                    className="min-h-[48px] rounded-xl border border-slate-700 bg-[#0f1115] text-sm text-white focus-within:border-orange-500"
                   />
                 </div>
                 <div>
@@ -1807,6 +1901,88 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             </div>
           )}
 
+          {clienteId && veiculoId && (
+            <div className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-400">
+                    <MessageSquareText className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="orcamento-relato-cliente"
+                      className="block text-base font-bold text-white"
+                    >
+                      Defeitos relatados pelo cliente
+                    </label>
+                    <p className="text-xs text-slate-400">
+                      Registrar o relato protege você em caso de dúvida depois
+                    </p>
+                  </div>
+                </div>
+
+                <span className="font-mono-num text-xs text-slate-400 shrink-0 pt-1">
+                  {relatoCliente.length}/1000
+                </span>
+              </div>
+
+              {isRelatoEditable ? (
+                <>
+                  <textarea
+                    id="orcamento-relato-cliente"
+                    rows={4}
+                    maxLength={1000}
+                    value={relatoCliente}
+                    onChange={(e) => setRelatoCliente(e.target.value.slice(0, 1000))}
+                    onBlur={() => {
+                      if (orcamentoId) {
+                        persistRelatoCliente(relatoCliente);
+                      }
+                    }}
+                    placeholder="Escreva com as palavras do cliente. Ex.: barulho ao frear, luz do motor acesa, carro puxando para a direita"
+                    className="w-full rounded-xl border border-slate-700 bg-[#0f1115] p-3.5 text-sm sm:text-base text-white placeholder:text-slate-500 focus:border-orange-500 focus:outline-none leading-relaxed"
+                  />
+
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      Toque para acrescentar sugestões rápidas
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {RELATO_SUGGESTIONS.map((phrase) => (
+                        <button
+                          key={phrase}
+                          type="button"
+                          onClick={() => handleAppendRelatoChip(phrase)}
+                          className="min-h-[40px] rounded-xl border border-slate-700 bg-[#0f1115] px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-200 hover:border-orange-500/60 hover:text-orange-300 active:scale-[0.98] transition"
+                        >
+                          + {phrase}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="rounded-xl border border-slate-800 bg-[#0f1115] p-3.5">
+                    {relatoCliente.trim() ? (
+                      <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed">
+                        {relatoCliente}
+                      </p>
+                    ) : (
+                      <p className="text-sm text-slate-500 italic">
+                        Nenhum relato registrado na entrada.
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Registro da entrada, não pode ser alterado</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             disabled={!clienteId || !veiculoId || kmEntrada === null || saving}
@@ -1825,6 +2001,57 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       {/* PASSO 2: CHECKLIST VISUAL */}
       {step === 2 && (
         <div className="space-y-5">
+          {/* Cartão recolhível: Relato do cliente no topo do checklist */}
+          <div className="rounded-2xl border border-orange-500/30 bg-[#181c23] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setChecklistRelatoOpen((prev) => !prev)}
+              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-800/30 transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <MessageSquareText className="h-4 w-4 text-orange-400 shrink-0" />
+                <div className="min-w-0">
+                  <span className="text-sm font-bold text-white block">Relato do cliente</span>
+                  {!checklistRelatoOpen && (
+                    <span className="text-xs text-slate-400 truncate block">
+                      {relatoCliente.trim()
+                        ? relatoCliente.trim()
+                        : 'Nenhum relato informado na entrada'}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {checklistRelatoOpen ? (
+                <ChevronUp className="h-5 w-5 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" />
+              )}
+            </button>
+
+            {checklistRelatoOpen && (
+              <div className="border-t border-slate-800 px-4 py-3.5 bg-[#0f1115]/60 space-y-2">
+                {relatoCliente.trim() ? (
+                  <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed">
+                    {relatoCliente}
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-400 italic">
+                    Nenhum relato foi informado na entrada.
+                  </p>
+                )}
+                {isRelatoEditable && (
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="text-xs font-bold text-orange-400 hover:text-orange-300"
+                  >
+                    Editar relato no passo 1
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           <CarChecklistSvg
             selectedCounts={selectedCounts}
             notesByArea={areaNotes}

@@ -210,6 +210,53 @@ export async function generateQuotePdfBlob(params: GenerateQuotePdfParams): Prom
     }
   };
 
+  // Seção "Defeitos relatados pelo cliente" (PDF e Ordem de Serviço)
+  const relatoTexto = (orcamento.relato_cliente || '').trim();
+  if (relatoTexto) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const relatoLines = doc.splitTextToSize(relatoTexto, contentWidth - 7) as string[];
+    const lineH = 4.3;
+    const headerH = 8.5;
+    const paddingBottom = 3.5;
+    const totalBoxH = headerH + relatoLines.length * lineH + paddingBottom;
+
+    if (y + totalBoxH <= pageHeight - 26) {
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(margin, y, contentWidth, totalBoxH, 2, 2, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(234, 88, 12);
+      doc.text('DEFEITOS RELATADOS PELO CLIENTE', margin + 3.5, y + 5.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(relatoLines, margin + 3.5, y + 10.2);
+
+      y += totalBoxH + 5;
+    } else {
+      ensureSpace(16);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(234, 88, 12);
+      doc.text('DEFEITOS RELATADOS PELO CLIENTE', margin + 3.5, y + 5);
+      y += 9;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(30, 41, 59);
+      relatoLines.forEach((line) => {
+        ensureSpace(lineH + 2);
+        doc.text(line, margin + 3.5, y);
+        y += lineH;
+      });
+      y += 4;
+    }
+  }
+
   const approvalSummary = calcApprovedQuoteTotals(items, orcamento.desconto);
   const hasDecisions = approvalSummary.hasDecisions;
 

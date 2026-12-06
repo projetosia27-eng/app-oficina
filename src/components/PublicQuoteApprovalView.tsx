@@ -14,6 +14,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  FileText,
   Info,
   MapPin,
   MessageCircle,
@@ -448,6 +449,7 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
   const workshopWaDigits = sanitizePhoneForWhatsApp(oficina?.telefone || '');
 
   const refusalHistEntry = [...historico].reverse().find((h) => h.status === 'recusado');
+  const relatoEntrada = (payload.kmInfo?.relato_cliente || '').trim();
   const approvedItems = approvedSummary?.approvedItems || [];
   const timelineItems: OrcamentoStatusHist[] =
     historico.length > 0
@@ -568,6 +570,19 @@ export const PublicQuoteApprovalView: React.FC<PublicQuoteApprovalViewProps> = (
             ) : null}
           </div>
         </div>
+
+        {/* Relato registrado na entrada (texto puro, nunca HTML) */}
+        {relatoEntrada && (
+          <section className="rounded-2xl border border-slate-800 bg-[#181c23] p-4 sm:p-5 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-orange-400">
+              <FileText className="h-4 w-4 shrink-0" />
+              <span>Relato registrado na entrada</span>
+            </div>
+            <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed break-words">
+              {relatoEntrada}
+            </p>
+          </section>
+        )}
 
         {/* Mensagem de sucesso imediato após aprovar */}
         {approvalSuccessMsg && (

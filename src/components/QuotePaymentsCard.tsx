@@ -8,6 +8,7 @@ import { CheckCircle2, CreditCard, Plus, Trash2, X } from 'lucide-react';
 import { formatBRL, formatDateBR, getPaymentMethodLabel, PAYMENT_METHODS } from '../lib/formatters';
 import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Pagamento, PagamentoForma } from '../types';
+import { BrDateInput } from './BrDateInput';
 import { ConfirmModal } from './ConfirmModal';
 import { CurrencyInput } from './CurrencyInput';
 
@@ -251,12 +252,11 @@ export const QuotePaymentsCard: React.FC<QuotePaymentsCardProps> = ({
               <label className="block text-xs font-semibold text-slate-300 mb-1">
                 Data do pagamento *
               </label>
-              <input
-                type="date"
+              <BrDateInput
                 required
                 value={pagoEm}
-                onChange={(e) => setPagoEm(e.target.value)}
-                className="w-full min-h-[46px] rounded-xl border border-slate-700 bg-[#181c23] px-3 text-sm font-mono-num text-white focus:border-emerald-500 focus:outline-none [color-scheme:dark]"
+                onChange={setPagoEm}
+                className="min-h-[46px] rounded-xl border border-slate-700 bg-[#181c23] text-sm text-white focus-within:border-emerald-500"
               />
             </div>
 
