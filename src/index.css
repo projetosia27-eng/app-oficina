@@ -12,12 +12,23 @@
     background-color: #0f1115;
     color: #f1f5f9;
     color-scheme: dark;
+    overflow-x: clip;
   }
 
   body {
     min-height: 100dvh;
     background-color: #0f1115;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: rgba(249, 115, 22, 0.2);
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
   }
 }
 
@@ -36,4 +47,13 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

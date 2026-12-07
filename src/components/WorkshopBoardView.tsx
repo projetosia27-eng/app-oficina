@@ -434,7 +434,7 @@ export const WorkshopBoardView: React.FC<WorkshopBoardViewProps> = ({
         <>
           {/* Celular / Tablet: Abas horizontais por status */}
           <div className="lg:hidden space-y-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
               {BOARD_COLUMNS.map((col) => {
                 const count = groupedByColumn[col.status]?.length || 0;
                 const active = mobileColumn === col.status;

@@ -198,7 +198,7 @@ export const HomeQuotesView: React.FC<HomeQuotesViewProps> = ({
       </div>
 
       {/* Filtros de status */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
         <button
           type="button"
           onClick={() => setStatusFilter('todos')}

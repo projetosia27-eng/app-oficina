@@ -88,6 +88,7 @@ import { DeliveryKmModal } from './DeliveryKmModal';
 import { KmInput } from './KmInput';
 import { KmPhotoPicker } from './KmPhotoPicker';
 import { QuotePaymentsCard } from './QuotePaymentsCard';
+import { VehicleBrandModelFields } from './VehicleBrandModelFields';
 
 interface OrcamentoEditorProps {
   userId: string;
@@ -1499,12 +1500,12 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
       </div>
 
       {/* Passos do Fluxo */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-800 bg-[#181c23] p-1.5">
+      <div className="grid grid-cols-4 gap-1 sm:gap-1.5 rounded-2xl border border-slate-800 bg-[#181c23] p-1.5">
         {[
-          { num: 1 as const, label: '1. Carro' },
-          { num: 2 as const, label: '2. Checklist' },
-          { num: 3 as const, label: '3. Itens' },
-          { num: 4 as const, label: '4. Status/PDF' },
+          { num: 1 as const, label: '1. Carro', shortLabel: '1. Carro' },
+          { num: 2 as const, label: '2. Checklist', shortLabel: '2. Check' },
+          { num: 3 as const, label: '3. Itens', shortLabel: '3. Itens' },
+          { num: 4 as const, label: '4. Status/PDF', shortLabel: '4. Final' },
         ].map((s) => (
           <button
             key={s.num}
@@ -1513,11 +1514,12 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
             onClick={() => handleStepChange(s.num)}
             className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition whitespace-nowrap px-1 ${
               step === s.num
-                ? 'bg-orange-500 text-slate-950'
+                ? 'bg-orange-500 text-slate-950 shadow-sm'
                 : 'text-slate-400 hover:text-slate-100'
             }`}
           >
-            {s.label}
+            <span className="hidden sm:inline">{s.label}</span>
+            <span className="sm:hidden">{s.shortLabel}</span>
           </button>
         ))}
       </div>
@@ -1664,31 +1666,22 @@ export const OrcamentoEditor: React.FC<OrcamentoEditorProps> = ({
                   className="rounded-xl border border-orange-500/40 bg-[#0f1115] p-4 space-y-3"
                 >
                   <p className="text-xs font-bold text-orange-400">Cadastro rápido de veículo</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      required
-                      maxLength={8}
-                      value={qvPlaca}
-                      onChange={(e) => setQvPlaca(normalizePlaca(e.target.value))}
-                      placeholder="Placa (ABC1D23) *"
-                      className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base font-mono-num uppercase text-orange-300 focus:border-orange-500 focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={qvMarca}
-                      onChange={(e) => setQvMarca(e.target.value)}
-                      placeholder="Marca (ex.: Fiat)"
-                      className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base text-white focus:border-orange-500 focus:outline-none"
-                    />
-                  </div>
                   <input
                     type="text"
                     required
-                    value={qvModelo}
-                    onChange={(e) => setQvModelo(e.target.value)}
-                    placeholder="Modelo (ex.: Argo 1.3) *"
-                    className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base text-white focus:border-orange-500 focus:outline-none"
+                    maxLength={8}
+                    value={qvPlaca}
+                    onChange={(e) => setQvPlaca(normalizePlaca(e.target.value))}
+                    placeholder="Placa (ABC1D23) *"
+                    className="w-full min-h-[48px] rounded-xl border border-slate-700 bg-[#181c23] px-3.5 text-base font-mono-num uppercase text-orange-300 focus:border-orange-500 focus:outline-none"
+                  />
+                  <VehicleBrandModelFields
+                    marca={qvMarca}
+                    onChangeMarca={setQvMarca}
+                    modelo={qvModelo}
+                    onChangeModelo={setQvModelo}
+                    variant="inline"
+                    requiredModelo={true}
                   />
                   <div className="grid grid-cols-2 gap-3">
                     <input

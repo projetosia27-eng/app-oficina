@@ -25,6 +25,7 @@ import { formatSupabaseError, supabase } from '../lib/supabase';
 import type { Cliente, Orcamento, Veiculo } from '../types';
 import { BrDateInput } from './BrDateInput';
 import { ConfirmModal } from './ConfirmModal';
+import { VehicleBrandModelFields } from './VehicleBrandModelFields';
 import { VehicleKmSection } from './VehicleKmSection';
 
 interface ClientsVehiclesViewProps {
@@ -623,9 +624,9 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-3 sm:p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-6 backdrop-blur-sm"
         >
-          <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700 bg-[#141820] shadow-2xl">
+          <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-3xl sm:rounded-2xl border border-slate-700 bg-[#141820] shadow-2xl pb-safe">
             <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5">
@@ -874,10 +875,10 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#181c23] p-5 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-700 bg-[#181c23] shadow-2xl overflow-hidden pb-safe">
+            <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 border-b border-slate-800/80 shrink-0">
               <h3 className="text-lg font-bold text-white">
                 {editingClient ? 'Editar Cliente' : 'Novo Cliente'}
               </h3>
@@ -891,7 +892,7 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveClient} className="space-y-4">
+            <form onSubmit={handleSaveClient} className="flex-1 overflow-y-auto p-5 space-y-4">
               <div>
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
                   Nome completo *
@@ -955,10 +956,10 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#181c23] p-5 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-slate-700 bg-[#181c23] shadow-2xl overflow-hidden pb-safe">
+            <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 border-b border-slate-800/80 shrink-0">
               <h3 className="text-lg font-bold text-white">
                 {editingVehicle ? 'Editar Veículo' : 'Novo Veículo'}
               </h3>
@@ -972,7 +973,7 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveVehicle} className="space-y-4">
+            <form onSubmit={handleSaveVehicle} className="flex-1 overflow-y-auto p-5 space-y-4">
               <div>
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
                   Cliente proprietário *
@@ -992,48 +993,29 @@ export const ClientsVehiclesView: React.FC<ClientsVehiclesViewProps> = ({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                    Placa *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={8}
-                    value={vPlaca}
-                    onChange={(e) => setVPlaca(normalizePlaca(e.target.value))}
-                    placeholder="ABC1D23"
-                    className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num uppercase text-orange-300 focus:border-orange-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                    Marca
-                  </label>
-                  <input
-                    type="text"
-                    value={vMarca}
-                    onChange={(e) => setVMarca(e.target.value)}
-                    placeholder="Ex.: VW, Fiat"
-                    className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 focus:border-orange-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
               <div>
                 <label className="block text-sm font-semibold text-slate-200 mb-1.5">
-                  Modelo *
+                  Placa *
                 </label>
                 <input
                   type="text"
                   required
-                  value={vModelo}
-                  onChange={(e) => setVModelo(e.target.value)}
-                  placeholder="Ex.: Gol 1.6 MSI"
-                  className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base text-slate-100 focus:border-orange-500 focus:outline-none"
+                  maxLength={8}
+                  value={vPlaca}
+                  onChange={(e) => setVPlaca(normalizePlaca(e.target.value))}
+                  placeholder="ABC1D23"
+                  className="w-full min-h-[50px] rounded-xl border border-slate-700 bg-[#0f1115] px-4 text-base font-mono-num uppercase text-orange-300 focus:border-orange-500 focus:outline-none"
                 />
               </div>
+
+              <VehicleBrandModelFields
+                marca={vMarca}
+                onChangeMarca={setVMarca}
+                modelo={vModelo}
+                onChangeModelo={setVModelo}
+                variant="modal"
+                requiredModelo={true}
+              />
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

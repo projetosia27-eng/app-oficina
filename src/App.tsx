@@ -617,8 +617,8 @@ export default function App() {
   return (
     <div className="min-h-dvh bg-[#0f1115] text-slate-100 flex flex-col">
       {/* Barra Superior */}
-      <header className="sticky top-0 z-30 h-13 md:h-16 border-b border-slate-800/90 bg-[#0f1115]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-3 sm:gap-6 px-4 sm:px-6">
+      <header className="sticky top-0 z-30 h-14 md:h-16 border-b border-slate-800/90 bg-[#0f1115]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-2 sm:gap-6 px-3 sm:px-6">
           {/* Zona 1: Marca / Oficina */}
           <button
             type="button"
@@ -687,7 +687,7 @@ export default function App() {
               aria-label={`Notificações${
                 unreadTotalCount > 0 ? ` (${unreadTotalCount} não lidas)` : ''
               }`}
-              className={`relative min-h-[38px] min-w-[38px] md:min-h-[44px] md:min-w-[44px] inline-flex items-center justify-center rounded-xl border transition shrink-0 ${
+              className={`relative min-h-[42px] min-w-[42px] md:min-h-[44px] md:min-w-[44px] inline-flex items-center justify-center rounded-xl border transition shrink-0 ${
                 !editorOpen && activeTab === 'notificacoes'
                   ? 'border-orange-500 bg-orange-500/15 text-orange-400'
                   : 'border-slate-700 bg-slate-800/70 text-slate-200 hover:bg-slate-800'
@@ -703,7 +703,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => openNewQuote()}
-              className="min-h-[38px] md:min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3 sm:px-4 text-xs md:text-sm font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition whitespace-nowrap shrink-0"
+              className="min-h-[42px] md:min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3 sm:px-4 text-xs md:text-sm font-bold text-slate-950 hover:bg-orange-400 active:scale-[0.98] transition whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4 stroke-[2.5]" />
               <span className="hidden sm:inline">Novo Orçamento</span>
@@ -713,7 +713,7 @@ export default function App() {
               type="button"
               onClick={() => setConfirmLogoutOpen(true)}
               aria-label="Sair da conta"
-              className="min-h-[38px] md:min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/70 px-3 text-xs md:text-sm font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="min-h-[42px] min-w-[42px] md:min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/70 px-2.5 sm:px-3 text-xs md:text-sm font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <LogOut className="h-4 w-4 text-orange-400" />
               <span className="hidden sm:inline">Sair</span>
@@ -781,7 +781,7 @@ export default function App() {
       )}
 
       {/* Conteúdo Principal */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 py-5 pb-24 lg:pb-10">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3 sm:px-6 py-4 sm:py-5 pb-24 lg:pb-10">
         {dataError && (
           <div className="mb-5 rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-sm text-red-200">{dataError}</p>
@@ -961,9 +961,9 @@ export default function App() {
       {!editorOpen && (
         <nav
           aria-label="Navegação principal"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-[#0f1115]/95 backdrop-blur-md pb-safe"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800/90 bg-[#0f1115]/95 backdrop-blur-lg pb-safe"
         >
-          <div className="grid grid-cols-4 h-14 items-center">
+          <div className="grid grid-cols-4 h-16 items-center">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -972,12 +972,15 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex flex-col items-center justify-center h-full transition ${
+                  className={`relative flex flex-col items-center justify-center h-full transition active:scale-95 ${
                     active ? 'text-orange-400' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
+                  {active && (
+                    <span className="absolute top-0 h-0.5 w-8 rounded-full bg-orange-400" />
+                  )}
                   <Icon className="h-5 w-5" />
-                  <span className="mt-0.5 text-[10px] font-semibold tracking-tight whitespace-nowrap">
+                  <span className="mt-1 text-[11px] font-semibold tracking-tight whitespace-nowrap">
                     {item.shortLabel}
                   </span>
                 </button>
